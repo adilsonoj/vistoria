@@ -1,0 +1,92 @@
+import type { Socket } from 'node:net';
+import { TLSSocket } from 'node:tls';
+import { describe, expect, it } from 'vitest';
+import { detectarHttp, mensagemMongo, sondar } from '../src/rede/sondas.js';
+import { certificado, paginas, servidor, servidorTcp, servidorTls } from './ajuda.js';
+
+const op = { ip: '127.0.0.1', nomes: [] as string[], tempoMs: 400 };
+/** Responde a cada mensagem recebida com a próxima resposta da lista. */
+const roteiro = (...respostas: (string | Buffer)[]) => (s: Socket) => { let i = 0; s.on('data', () => { const r = respostas[i++]; if (r !== undefined) s.write(r); }); };
+
+describe('sondar', () => {
+  it('Redis sem senha está aberto', async () => {
+    const porta = await servidorTcp(roteiro('+PONG\r\n'));
+    expect(await sondar('redis', { ...op, porta })).toMatchObject({ estado: 'sem-senha' });
+  });
+  it.each(['-NOAUTH Authentication required.\r\n', '-DENIED Redis is running in protected mode\r\n'])('Redis que recusa comando exige senha: %s', async (r) => {
+    const porta = await servidorTcp(roteiro(r));
+    expect(await sondar('redis', { ...op, porta })).toMatchObject({ estado: 'exige-senha' });
+  });
+  it('proxy que aceita e fecha não é serviço exposto', async () => {
+    const porta = await servidorTcp((s) => s.end());
+    for (const p of ['redis', 'postgres', 'mongodb', 'mysql', 'amqp', 'memcached'] as const) {
+      expect(await sondar(p, { ...op, porta })).toMatchObject({ estado: 'sem-resposta' });
+    }
+  });
+  it('porta que fica muda não é serviço exposto', async () => {
+    const porta = await servidorTcp(() => {});
+    expect(await sondar('postgres', { ...op, porta })).toMatchObject({ estado: 'sem-resposta' });
+  });
+  it('outro protocolo na porta não é confundido', async () => {
+    const porta = await servidor(paginas({ '/': 'oi' }));
+    for (const p of ['redis', 'postgres', 'mongodb', 'mysql', 'amqp', 'memcached'] as const) {
+      expect(await sondar(p, { ...op, porta })).toMatchObject({ estado: 'sem-resposta' });
+    }
+  });
+  const erroPg = Buffer.from('E\0\0\0\x40SFATAL\0C0A000\0Munsupported frontend protocol 9.0\0\0');
+  it('Postgres sem TLS que responde ao protocolo está exposto', async () => {
+    const porta = await servidorTcp(roteiro('N', erroPg));
+    expect(await sondar('postgres', { ...op, porta })).toMatchObject({ estado: 'exige-senha' });
+  });
+  it('Postgres atrás de proxy TLS: só conta se o banco responde depois do TLS', async () => {
+    const proxy = (dentro: (s: TLSSocket) => void) => servidorTcp((s) => s.once('data', () => {
+      s.write('S');
+      const t = new TLSSocket(s, { isServer: true, ...certificado() });
+      t.on('error', () => {});
+      dentro(t);
+    }));
+    const liberado = await proxy((t) => t.once('data', () => t.write(erroPg)));
+    const bloqueado = await proxy((t) => t.once('data', () => t.end()));
+    expect(await sondar('postgres', { ...op, nomes: ['db.lab.test'], porta: liberado })).toMatchObject({ estado: 'exige-senha' });
+    expect(await sondar('postgres', { ...op, nomes: ['db.lab.test'], porta: bloqueado })).toMatchObject({ estado: 'sem-resposta' });
+  });
+  it('Redis publicado por TLS com SNI é encontrado pelo nome certo', async () => {
+    const porta = await servidorTls((t) => { if (t.servername === 'redis.lab.test') roteiro('+PONG\r\n')(t); else t.destroy(); });
+    expect(await sondar('redis', { ...op, nomes: ['a.lab.test', 'redis.lab.test'], porta })).toMatchObject({ estado: 'sem-senha', via: 'redis.lab.test' });
+  });
+  it('MySQL se apresenta ao conectar', async () => {
+    const porta = await servidorTcp((s) => s.write(Buffer.concat([Buffer.from([0x4a, 0, 0, 0, 10]), Buffer.from('8.0.36\0')])));
+    expect(await sondar('mysql', { ...op, porta })).toMatchObject({ estado: 'exige-senha' });
+  });
+  it('MySQL que recusa o nosso IP não está acessível', async () => {
+    const porta = await servidorTcp((s) => s.end(Buffer.concat([Buffer.from([0x45, 0, 0, 0, 0xff, 0x6a, 0x04]), Buffer.from("Host '1.2.3.4' is not allowed to connect")])));
+    expect(await sondar('mysql', { ...op, porta })).toMatchObject({ estado: 'sem-resposta' });
+  });
+  it('MongoDB sem senha lista bancos; com senha recusa', async () => {
+    const aberto = await servidorTcp(roteiro(mensagemMongo({ ok: 1, isWritablePrimary: true }), mensagemMongo({ ok: 1, databases: 'x' })));
+    const fechado = await servidorTcp(roteiro(mensagemMongo({ ok: 1, isWritablePrimary: true }), mensagemMongo({ ok: 0, codeName: 'Unauthorized' })));
+    expect(await sondar('mongodb', { ...op, porta: aberto })).toMatchObject({ estado: 'sem-senha' });
+    expect(await sondar('mongodb', { ...op, porta: fechado })).toMatchObject({ estado: 'exige-senha' });
+  });
+  it('memcached e AMQP', async () => {
+    const m = await servidorTcp(roteiro('VERSION 1.6.21\r\n'));
+    const a = await servidorTcp(roteiro(Buffer.from([1, 0, 0, 0, 0, 0, 5, 0, 10, 0, 10, 0])));
+    expect(await sondar('memcached', { ...op, porta: m })).toMatchObject({ estado: 'sem-senha' });
+    expect(await sondar('amqp', { ...op, porta: a })).toMatchObject({ estado: 'exige-senha' });
+  });
+  it('serviço que fala primeiro (FTP, VNC, Telnet) é reconhecido pela saudação', async () => {
+    const porta = await servidorTcp((s) => s.write('220 ProFTPD\r\n'));
+    expect(await sondar('saudacao', { ...op, porta })).toMatchObject({ estado: 'exige-senha', detalhe: expect.stringContaining('ProFTPD') });
+  });
+});
+
+describe('detectarHttp', () => {
+  it('separa HTTP, HTTPS e outros', async () => {
+    const h = await servidor(paginas({ '/': 'oi' }));
+    const s = await servidorTls((t) => t.once('data', () => t.end('HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n')));
+    const o = await servidorTcp(roteiro('+PONG\r\n'));
+    expect(await detectarHttp({ ...op, porta: h })).toBe('http');
+    expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: s })).toBe('https');
+    expect(await detectarHttp({ ...op, porta: o })).toBeNull();
+  });
+});

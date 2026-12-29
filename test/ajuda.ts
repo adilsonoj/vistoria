@@ -1,5 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import net, { type AddressInfo, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import tls, { type TLSSocket } from 'node:tls';
 import { afterEach } from 'vitest';
 import type { Dns } from '../src/rede/dns.js';
 import { ClienteHttp } from '../src/rede/http.js';
@@ -51,4 +56,25 @@ export function dnsFalso(p: Partial<Record<'a' | 'aaaa' | 'cname' | 'txt' | 'caa
     temDs: async () => p.ds ?? null,
     existe: async (h) => !p.inexistentes?.includes(h),
   };
+}
+
+let par: { key: string; cert: string } | undefined;
+/** Certificado autoassinado para *.lab.test, criado uma vez por arquivo de teste. */
+export function certificado(): { key: string; cert: string } {
+  if (!par) {
+    const d = mkdtempSync(join(tmpdir(), 'scan-cert-'));
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '90',
+      '-subj', '/CN=lab.test', '-addext', 'subjectAltName=DNS:lab.test,DNS:*.lab.test', '-keyout', join(d, 'k'), '-out', join(d, 'c')], { stdio: 'ignore' });
+    par = { key: readFileSync(join(d, 'k'), 'utf8'), cert: readFileSync(join(d, 'c'), 'utf8') };
+  }
+  return par;
+}
+
+export async function servidorTls(ao: (s: TLSSocket) => void, op: tls.TlsOptions = {}): Promise<number> {
+  const conexoes = new Set<TLSSocket>();
+  const s = tls.createServer({ ...certificado(), ...op }, (c) => { conexoes.add(c); c.on('error', () => {}); ao(c); });
+  s.on('tlsClientError', () => {});
+  abertos.push({ close: () => { for (const c of conexoes) c.destroy(); s.close(); } });
+  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+  return (s.address() as AddressInfo).port;
 }
