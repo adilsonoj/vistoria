@@ -16,13 +16,14 @@ const GRAVIDADES: Record<string, Gravidade> = { critical: 'critico', high: 'alto
 /** Templates que repetem uma verificação própria. */
 const EQUIVALENTES: [RegExp, RegraId[]][] = [
   [/git-(config|head|logs)|exposed-git/, ['git-exposto']],
-  [/dotenv|env-file|generic-env|laravel-env/, ['env-exposto']],
+  [/dotenv|env-file|-env$/, ['env-exposto']],
   [/swagger|openapi|redoc/, ['openapi-publico']],
   [/graphql.*(introspection|detect)/, ['graphql-introspeccao']],
   [/cors-misconfig/, ['cors-permissivo']],
   [/takeover/, ['cname-orfao']],
   [/springboot|actuator/, ['actuator-exposto']],
   [/phpinfo|server-status|nginx-status/, ['status-exposto']],
+  [/(sql|db|database)-dump|backup/, ['backup-exposto']],
   [/docker-compose/, ['arquivo-config-exposto']],
   [/panel|dashboard|login|traefik|grafana|keycloak|n8n|portainer|rabbitmq|eureka|prometheus|jenkins|kibana/, ['painel-sem-login', 'painel-publico']],
   [/elasticsearch|docker-api|couchdb|meilisearch/, ['servico-sem-autenticacao']],
@@ -31,6 +32,8 @@ const EQUIVALENTES: [RegExp, RegraId[]][] = [
 export function argumentosNuclei(url: string, templates: string): string[] {
   return [
     '-u', url, '-jsonl', '-silent', '-nc', '-duc', '-ni', '-dr', '-rl', '10', '-c', '5', '-timeout', '10', '-retries', '1',
+    // Todas as gravidades seriam milhares de requisições por host. As menores são cobertas pelas verificações próprias.
+    '-s', 'medium,high,critical',
     ...PASTAS.flatMap((p) => ['-t', join(templates, p)]),
     '-etags', 'intrusive,dos,fuzz,fuzzing,bruteforce,default-login', '-eid', 'http-missing-security-headers',
   ];
