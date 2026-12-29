@@ -10,7 +10,7 @@ interface Assinatura {
   regra: 'painel-sem-login' | 'painel-publico' | 'servico-sem-autenticacao';
   testar: (r: Resposta, json: any) => unknown;
 }
-const titulo = (r: Resposta, re: RegExp) => re.test(/<title[^>]*>([^<]*)/i.exec(r.corpo)?.[1] ?? '');
+const titulo = (r: Resposta, re: RegExp) => re.test(/<title[^>]{0,200}>([^<]{0,300})/i.exec(r.corpo)?.[1] ?? '');
 
 /** As de acesso aberto vêm antes: se uma casar, a tela de login do mesmo produto é ignorada. */
 const ASSINATURAS: Assinatura[] = [

@@ -2,19 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { executarVerificacao } from '../src/coletor.js';
 import type { Contexto } from '../src/contexto.js';
 import { lerCifras, tlsHttps } from '../src/verificacoes/tls.js';
-import { certificado, cliente, paginas, servidor, servidorTls } from './ajuda.js';
+import { certificado, cliente, paginas, servidor, servidorTcp, servidorTls } from './ajuda.js';
 
 const xml = (t: Record<string, string[]>) => `<nmaprun><script id="ssl-enum-ciphers">${Object.entries(t).map(([v, cs]) =>
   `<table key="${v}"><table key="ciphers">${cs.map((c) => `<table><elem key="name">${c}</elem></table>`).join('')}</table></table>`).join('')}</script><finished exit="success"/></nmaprun>`;
 const nmap = (saida: string) => async () => ({ codigo: 0, saida, erro: '', fim: 'normal' as const });
 
-async function rodar(p: { hsts?: boolean; ca?: string; host?: string; cifras?: string; porta80?: number }) {
-  const porta = await servidorTls((s) => s.once('data', () => s.end(`HTTP/1.1 200 OK\r\ncontent-length: 0\r\n${p.hsts ? 'strict-transport-security: max-age=31536000\r\n' : ''}\r\n`)));
+async function rodar(p: { hsts?: boolean; ca?: string; host?: string; cifras?: string; porta80?: number; resposta?: [number, string]; nomes?: string[] }) {
+  const [status, corpo] = p.resposta ?? [200, ''];
+  const porta = await servidorTls((s) => s.once('data', () => s.end(`HTTP/1.1 ${status} X\r\ncontent-length: ${corpo.length}\r\n${p.hsts ? 'strict-transport-security: max-age=31536000\r\n' : ''}\r\n${corpo}`)));
   const host = p.host ?? 'a.lab.test';
-  const http = cliente();
+  const http = cliente({ tempoMs: 500 });
   const base = `https://${host}:${porta}`;
   const ctx = {
     dominio: 'lab.test', host, ip: '127.0.0.1', porta, esquema: 'https', base, http, alvo: { host, porta }, porta80: p.porta80 ?? 1,
+    ...(p.nomes && { nomes: p.nomes }),
     perfil: { raiz: await http.pedir(base) }, nmap: nmap(p.cifras ?? xml({ 'TLSv1.3': ['TLS_AES_128_GCM_SHA256'] })), ...(p.ca && { ca: p.ca }),
   } as unknown as Contexto;
   const c = await executarVerificacao(tlsHttps, ctx, ctx.alvo);
@@ -43,6 +45,24 @@ describe('tls', () => {
     const redir = await servidor((_q, s) => s.writeHead(301, { location: 'https://outro.com/' }).end());
     expect((await rodar({ hsts: true, ca: certificado().cert, porta80: aberta })).regras).toEqual(['http-sem-redirecionamento']);
     expect((await rodar({ hsts: true, ca: certificado().cert, porta80: redir })).regras).toEqual([]);
+  });
+  it('só aprova o HTTP fechado; sem resposta é inconclusivo', async () => {
+    const muda = await servidorTcp(() => {});
+    const { c } = await rodar({ hsts: true, ca: certificado().cert, porta80: muda });
+    expect(c.execucoes.find((e) => e.regra === 'http-sem-redirecionamento')!.status).toBe('inconclusivo');
+  });
+  it('acusa a mesma API servida em HTTP e HTTPS, mesmo com 401 na raiz', async () => {
+    const porta80 = await servidor((_q, s) => { s.writeHead(401).end('{"erro":"login"}'); });
+    const { regras } = await rodar({ hsts: true, ca: certificado().cert, porta80, resposta: [401, '{"erro":"login"}'] });
+    expect(regras).toEqual(['http-sem-redirecionamento']);
+  });
+  it('404 genérico do proxy em HTTP não é acusado', async () => {
+    const porta80 = await servidor((_q, s) => { s.writeHead(404).end('404 page not found\n'); });
+    expect((await rodar({ hsts: true, ca: certificado().cert, porta80, resposta: [404, '404 page not found\n'] })).regras).toEqual([]);
+  });
+  it('em porta extra, aceita certificado válido para outro host do mesmo IP', async () => {
+    const { regras } = await rodar({ hsts: true, ca: certificado().cert, host: 'a.b.lab.test', nomes: ['a.b.lab.test', 'c.lab.test'] });
+    expect(regras).toEqual([]);
   });
   it('sem nmap, TLS antigo e cifras ficam como não executados', async () => {
     expect(lerCifras('')).toBeNull();

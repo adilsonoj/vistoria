@@ -132,6 +132,23 @@ describe('api', () => {
     expect(JSON.stringify(c.achados)).not.toContain('Fulana');
     for (const proibido of ['/logout', '/jobs/run', '/criar', '/busca', '/publico']) expect(chamados.join()).not.toContain(proibido);
   });
+  it('data em JSON não é stack trace', async () => {
+    const c = await rodar(api, (_q, s) => { s.writeHead(404, { 'content-type': 'application/json' }).end('{"message":"Not found at /x","timestamp":"2026-12-29T18:57:38Z"}'); });
+    expect(regras(c)).not.toContain('stack-trace');
+  });
+  it('corpo hostil não trava a busca por stack trace', async () => {
+    const t = Date.now();
+    await rodar(api, (_q, s) => { s.writeHead(500, { 'content-type': 'application/json' }).end('at '.repeat(300_000)); });
+    expect(Date.now() - t).toBeLessThan(4000);
+  });
+  it('erro ao procurar documentação não derruba o host e fica inconclusivo', async () => {
+    const c = await rodar(api, (q, s) => {
+      if (q.url === '/docs') { q.socket.destroy(); return; }
+      s.writeHead(404, { 'content-type': 'application/json' }).end('{}');
+    });
+    expect(c.execucoes.find((e) => e.regra === 'openapi-publico')!.status).toBe('inconclusivo');
+    expect(c.execucoes.find((e) => e.regra === 'stack-trace')!.status).toBe('passou');
+  });
   it('acusa introspecção GraphQL', async () => {
     const c = await rodar(api, (q, s) => {
       if (q.url !== '/graphql' || q.method !== 'POST') { s.writeHead(404, { 'content-type': 'application/json' }).end('{}'); return; }

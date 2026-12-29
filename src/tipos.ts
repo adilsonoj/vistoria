@@ -54,6 +54,8 @@ export interface NotaHost {
   /** Preenchido quando a nota é inconclusiva, mas já há um achado alto confirmado. */
   maximo?: Letra;
   motivo?: string;
+  /** Nada além do DNS para avaliar. Não conta como host inconclusivo. */
+  semServico?: true;
   cobertura: number;
   categorias: Record<Categoria, NotaCategoria>;
 }

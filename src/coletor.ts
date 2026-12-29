@@ -31,7 +31,8 @@ export class Coletor {
       this.registrar(regra, 'falhou', undefined, alvo);
     }
     if (this.achados.some((a) => a.id === id)) return;
-    const evidencia = mascararTexto(d.evidencia);
+    // A folga garante que um segredo no limite do corte ainda seja reconhecido.
+    const evidencia = mascararTexto(d.evidencia.slice(0, LIMITE_EVIDENCIA * 4));
     this.achados.push({
       id, regra, categoria, alvo,
       ...(d.local !== undefined && { local: d.local }),
@@ -52,7 +53,7 @@ export class Coletor {
   private registrar(regra: RegraId, status: Status, motivo?: string, alvo?: Alvo): void {
     this.execucoes.push({
       regra, categoria: REGRAS[regra].categoria, alvo: alvo ?? this.alvoPadrao, status,
-      ...(motivo !== undefined && { motivo: mascararTexto(motivo).slice(0, 300) }),
+      ...(motivo !== undefined && { motivo: mascararTexto(motivo.slice(0, 2000)).slice(0, 300) }),
     });
   }
 }

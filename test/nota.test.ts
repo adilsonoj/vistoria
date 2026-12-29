@@ -87,6 +87,12 @@ describe('nota do domínio', () => {
     const d = calcularNotaDominio([{ host: 'a', nota: nota(95) }, { host: 'b', nota: nota(72) }, { host: 'c', nota: nota(null) }]);
     expect(d).toEqual({ valor: 72, letra: 'C', inconclusiva: false, piorHost: 'b', hostsInconclusivos: 1 });
   });
+  it('host sem serviço não conta como inconclusivo', () => {
+    const vazio = calcularNotaHost([ex('spf-ausente', 'dns')], []);
+    expect(vazio.semServico).toBe(true);
+    expect(calcularNotaDominio([{ host: 'a', nota: nota(95) }, { host: 'vazio', nota: vazio }])).toMatchObject({ letra: 'A', hostsInconclusivos: 0 });
+    expect(calcularNotaDominio([{ host: 'vazio', nota: vazio }])).toMatchObject({ inconclusiva: true });
+  });
   it('é inconclusiva sem nenhum host com nota', () => {
     expect(calcularNotaDominio([{ host: 'c', nota: nota(null) }])).toMatchObject({ valor: null, letra: null, inconclusiva: true });
   });

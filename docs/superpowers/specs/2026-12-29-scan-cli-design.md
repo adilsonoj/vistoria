@@ -1,7 +1,7 @@
 # scan: varredura de segurança por URL (design)
 
 Data: 2026-12-29
-Status: aguardando aprovação
+Status: aprovado e implementado
 
 Marcação: **[pedido]** é decisão do usuário. **[proposta]** é escolha de quem escreveu o documento e pode ser alterada.
 
@@ -231,3 +231,17 @@ Resumo no terminal e, em `./relatorios/<host>/<data-hora>/`, `relatorio.html` e 
 ## Decisões para quem constrói
 
 Bibliotecas de CLI, HTTP e DNS, nomes de arquivos, visual do HTML, lista de nomes comuns e textos de correção.
+
+## Ajustes feitos na implementação
+
+- Postgres: responder ao `SSLRequest` não basta, porque o Traefik responde sozinho. A sonda completa o TLS e envia uma versão de protocolo inválida, sem usuário nem senha.
+- Bancos atrás de proxy TLS são testados com todos os hosts conhecidos daquele IP.
+- Portas abertas desconhecidas também recebem as sondas de banco, até 30 por IP.
+- Nuclei roda só gravidade média, alta e crítica, para caber no limite de 3 horas.
+- Servidor que responde 403 a tudo, ou que passa a bloquear no meio, deixa os testes de conteúdo inconclusivos.
+- Host sem serviço aparece como "Sem serviço" e não conta como inconclusivo.
+- Sem acesso IPv6 na máquina, as portas IPv6 ficam como não testadas, com aviso, sem anular a nota.
+- Se o crt.sh falhar, a CLI usa o Cert Spotter e avisa.
+- `GET` com nome de ação (logout, run, export e similares) nunca é chamado.
+- A URL precisa ter um domínio; IP é recusado.
+- Ctrl+C sai com código 130.

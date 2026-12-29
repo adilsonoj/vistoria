@@ -1,12 +1,25 @@
 import { connect, type Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { describe, expect, it } from 'vitest';
-import { detectarHttp, mensagemMongo, sondar } from '../src/rede/sondas.js';
+import { detectarHttp, mensagemMongo, sondar as sondarTodos } from '../src/rede/sondas.js';
 import { certificado, paginas, servidor, servidorTcp, servidorTls } from './ajuda.js';
 
 const op = { ip: '127.0.0.1', nomes: [] as string[], tempoMs: 400 };
+const sondar = async (...a: Parameters<typeof sondarTodos>) => (await sondarTodos(...a))[0] ?? { estado: 'sem-resposta' };
 /** Responde a cada mensagem recebida com a próxima resposta da lista. */
 const roteiro = (...respostas: (string | Buffer)[]) => (s: Socket) => { let i = 0; s.on('data', () => { const r = respostas[i++]; if (r !== undefined) s.write(r); }); };
+
+// O Traefik aceita TLS em qualquer porta e responde 404 quando não há rota.
+const duplo = async (tlsStatus: number, httpStatus: number) => {
+  const resposta = (st: number) => `HTTP/1.1 ${st} X\r\ncontent-length: 0\r\n\r\n`;
+  const interno = await servidorTls((t) => t.once('data', () => t.end(resposta(tlsStatus))));
+  return servidorTcp((s) => s.once('data', (d: Buffer) => {
+    if (d[0] !== 0x16) { s.end(resposta(httpStatus)); return; }
+    const destino = connect(interno, '127.0.0.1').on('error', () => s.destroy());
+    destino.write(d);
+    s.pipe(destino).pipe(s);
+  }));
+};
 
 describe('sondar', () => {
   it('Redis sem senha está aberto', async () => {
@@ -80,7 +93,28 @@ describe('sondar', () => {
   });
 });
 
+describe('vários nomes no mesmo IP', () => {
+  const nomes = Array.from({ length: 70 }, (_, i) => `h${i}.lab.test`);
+  it('acha o banco publicado no último de 70 nomes', async () => {
+    const porta = await servidorTls((t) => { if (t.servername === 'h69.lab.test') roteiro('+PONG\r\n')(t); else t.destroy(); });
+    expect(await sondar('redis', { ...op, nomes, porta })).toMatchObject({ estado: 'sem-senha', via: 'h69.lab.test' });
+  });
+  it('não para no primeiro nome que responde', async () => {
+    const porta = await servidorTls((t) => roteiro(t.servername === 'h5.lab.test' ? '+PONG\r\n' : '-NOAUTH x\r\n')(t));
+    const r = await sondarTodos('redis', { ...op, nomes: nomes.slice(0, 8), porta });
+    expect(r).toHaveLength(8);
+    expect(r.find((x) => x.estado === 'sem-senha')).toMatchObject({ via: 'h5.lab.test' });
+  });
+});
+
 describe('detectarHttp', () => {
+  it('na porta HTTPS, fica com HTTPS mesmo se a raiz responde 404 e o HTTP puro também', async () => {
+    expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: await duplo(404, 301), preferir: 'https' })).toMatchObject({ esquema: 'https' });
+  });
+  it('na porta HTTP, fica com HTTP mesmo se o proxy aceita TLS', async () => {
+    expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: await duplo(404, 404), preferir: 'http' })).toMatchObject({ esquema: 'http' });
+    expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: await duplo(200, 400), preferir: 'http' })).toMatchObject({ esquema: 'https' });
+  });
   it('separa HTTP, HTTPS e outros', async () => {
     const h = await servidor(paginas({ '/': 'oi' }));
     const s = await servidorTls((t) => t.once('data', () => t.end('HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n')));
@@ -89,18 +123,7 @@ describe('detectarHttp', () => {
     expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: s })).toEqual({ esquema: 'https', status: 200 });
     expect(await detectarHttp({ ...op, porta: o })).toBeNull();
   });
-  // O Traefik aceita TLS em qualquer porta e responde 404 quando não há rota.
-  const duplo = async (tlsStatus: number, httpStatus: number) => {
-    const resposta = (st: number) => `HTTP/1.1 ${st} X\r\ncontent-length: 0\r\n\r\n`;
-    const interno = await servidorTls((t) => t.once('data', () => t.end(resposta(tlsStatus))));
-    return servidorTcp((s) => s.once('data', (d: Buffer) => {
-      if (d[0] !== 0x16) { s.end(resposta(httpStatus)); return; }
-      const destino = connect(interno, '127.0.0.1').on('error', () => s.destroy());
-      destino.write(d);
-      s.pipe(destino).pipe(s);
-    }));
-  };
-  it.each([[404, 301, 'http'], [404, 404, 'http'], [404, 400, 'https'], [200, 301, 'https'], [200, 200, 'https']])(
+  it.each([[404, 301, 'http'], [404, 404, 'https'], [401, 404, 'https'], [403, 404, 'https'], [404, 400, 'https'], [200, 301, 'https'], [200, 200, 'https']])(
     'com TLS %i e HTTP %i na mesma porta, escolhe %s', async (a, b, esquema) => {
       expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: await duplo(a, b) })).toMatchObject({ esquema });
     });

@@ -31,7 +31,7 @@ const EQUIVALENTES: [RegExp, RegraId[]][] = [
 
 export function argumentosNuclei(url: string, templates: string): string[] {
   return [
-    '-u', url, '-jsonl', '-silent', '-nc', '-duc', '-ni', '-dr', '-rl', '10', '-c', '5', '-timeout', '10', '-retries', '1',
+    '-u', url, '-jsonl', '-silent', '-nc', '-duc', '-ni', '-lna', '-dr', '-rl', '10', '-c', '5', '-timeout', '10', '-retries', '1',
     // Todas as gravidades seriam milhares de requisições por host. As menores são cobertas pelas verificações próprias.
     '-s', 'medium,high,critical',
     ...PASTAS.flatMap((p) => ['-t', join(templates, p)]),

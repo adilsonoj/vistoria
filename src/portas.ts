@@ -18,18 +18,15 @@ const SENSIVEIS: Record<number, Protocolo | 'http' | 'aberta'> = {
 };
 const PORTAS_WEB = [80, 443];
 const PORTAS_EXTRAS = [3000, 3001, 4000, 5000, 5601, 5678, 8000, 8080, 8081, 8443, 8888, 9000, 9001, 9090, 9100, 9443];
-const PARECE_BANCO = /redis|mongo|postgres|sql|(^|[.-])(db|pg|cache|mq|rabbit)/;
 const TODOS: Protocolo[] = ['redis', 'postgres', 'mongodb', 'mysql', 'amqp', 'memcached'];
 const NOMES: Record<Protocolo, string> = {
   redis: 'Redis', postgres: 'Postgres', mongodb: 'MongoDB', mysql: 'MySQL', amqp: 'RabbitMQ (AMQP)', memcached: 'Memcached',
   saudacao: 'Serviço de acesso remoto', rdp: 'Área de trabalho remota (RDP)',
 };
 
-export type RodarNmap = (args: string[], tempoMs: number) => Promise<SaidaProcesso>;
+export type RodarNmap = (args: string[], tempoMs: number, sinal?: AbortSignal) => Promise<SaidaProcesso>;
 
-export function criarNmap(sinal?: AbortSignal): RodarNmap {
-  return (args, tempoMs) => rodar('nmap', args, { tempoMs, ...(sinal && { sinal }) });
-}
+export const nmapReal: RodarNmap = (args, tempoMs, sinal) => rodar('nmap', args, { tempoMs, ...(sinal && { sinal }) });
 
 export function lerNmap(xml: string): { abertas: number[]; completo: boolean } {
   const abertas = [...xml.matchAll(/<port protocol="tcp" portid="(\d+)"><state state="open"/g)].map((m) => Number(m[1]));
@@ -52,6 +49,7 @@ interface OpcoesPortas {
   rapido: boolean;
   rodarNmap: RodarNmap;
   comuns: number[];
+  sinal?: AbortSignal;
   /** Só para o laboratório: limita a varredura a estas portas. */
   somente?: number[];
 }
@@ -61,7 +59,7 @@ export async function varrerPortas(ip: string, op: OpcoesPortas): Promise<Result
   const base = ['-sT', '-Pn', '-n', '-T4', '--max-retries', '2', '--max-rate', '500', '-oX', '-', ...(isIPv6(ip) ? ['-6'] : [])];
   const primeira = compactar(op.somente ?? [...op.comuns, ...Object.keys(SENSIVEIS).map(Number), ...PORTAS_EXTRAS]);
   const etapa = async (args: string[]) => {
-    const r = await op.rodarNmap([...base, ...args, ip], Math.max(1000, TEMPO_POR_IP - (Date.now() - inicio)));
+    const r = await op.rodarNmap([...base, ...args, ip], Math.max(1000, TEMPO_POR_IP - (Date.now() - inicio)), op.sinal);
     const lido = lerNmap(r.saida);
     const motivo = r.fim === 'ausente' ? 'O nmap não está instalado.'
       : r.fim === 'tempo' ? 'O tempo limite acabou antes do fim.'
@@ -103,15 +101,13 @@ export async function verificarServicos(
   let desconhecidas = 0;
   let ignoradas = 0;
   let expostos = 0;
-  // Nomes que parecem de banco vêm primeiro, pois só alguns são testados por porta.
-  const nomes = [...p.nomes].sort((a, b) => Number(PARECE_BANCO.test(b)) - Number(PARECE_BANCO.test(a)));
   await emParalelo(p.abertas, 5, async (porta) => {
     if (p.sinal?.aborted) throw new Error('Varredura interrompida.');
-    const op = { ...p, nomes, porta };
+    const op = { ...p, porta };
     const alvo = { ip: p.ip, porta };
     const conhecido = SENSIVEIS[porta];
     if (!conhecido || conhecido === 'http') {
-      const r = await detectarHttp(op);
+      const r = await detectarHttp({ ...op, ...(porta === 443 && { preferir: 'https' as const }), ...(porta === 80 && { preferir: 'http' as const }) });
       if (r) http.push({ porta, esquema: r.esquema });
       // Um 404 pode ser só o proxy respondendo por uma porta que também publica um banco.
       if (r && (conhecido || r.status !== 404 || PORTAS_WEB.includes(porta))) return;
@@ -122,14 +118,16 @@ export async function verificarServicos(
     const testar = !conhecido ? TODOS : conhecido === 'http' || conhecido === 'aberta' ? [] : [conhecido];
     let achou = false;
     for (const protocolo of testar) {
-      const r = await sondar(protocolo, conhecido ? op : { ...op, nomes: nomes.slice(0, 3), tempoMs: p.tempoMs ?? 2000 });
-      if (r.estado === 'sem-resposta') continue;
-      achou = true;
+      const respostas = await sondar(protocolo, conhecido ? op : { ...op, tempoMs: p.tempoMs ?? 2000 });
       const nome = NOMES[protocolo];
-      const evidencia = r.detalhe + (r.via ? ` Resposta obtida pelo nome ${r.via}.` : '');
-      if (protocolo === 'saudacao' || protocolo === 'rdp') col.falhou('acesso-administrativo-exposto', { alvo, evidencia });
-      else if (r.estado === 'sem-senha') col.falhou('servico-sem-autenticacao', { alvo, evidencia, titulo: `${nome} aceita comandos sem senha` });
-      else col.falhou('banco-exposto', { alvo, evidencia, titulo: `${nome} acessível pela internet` });
+      for (const r of respostas) {
+        const d = { alvo, evidencia: r.detalhe + (r.via ? ` Resposta obtida pelo nome ${r.via}.` : ''), ...(r.via && { local: r.via }) };
+        if (protocolo === 'saudacao' || protocolo === 'rdp') col.falhou('acesso-administrativo-exposto', d);
+        else if (r.estado === 'sem-senha') col.falhou('servico-sem-autenticacao', { ...d, titulo: `${nome} aceita comandos sem senha` });
+        else col.falhou('banco-exposto', { ...d, titulo: `${nome} acessível pela internet` });
+      }
+      if (!respostas.length) continue;
+      achou = true;
       expostos++;
       break;
     }

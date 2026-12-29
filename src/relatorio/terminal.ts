@@ -1,5 +1,5 @@
 import type { Resultado } from '../varrer.js';
-import { agrupar, AVISO_ALCANCE, AVISO_REDE, limpar, naoTestados, nomeAlvo, resumirLista, ROTULO, ROTULO_TIPO, textoNota } from './texto.js';
+import { agrupar, AVISO_ALCANCE, AVISO_REDE, limpar, naoTestados, nomeAlvoComHosts, resumirLista, ROTULO, ROTULO_TIPO, textoNota } from './texto.js';
 
 const CORES = { critico: '1;31', alto: '31', medio: '33', baixo: '36', info: '2' } as const;
 
@@ -22,7 +22,7 @@ export function resumoTerminal(r: Resultado, cor: boolean): string {
   linhas.push('');
   for (const { modelo: a, itens } of grupos.filter((g) => ['critico', 'alto', 'medio'].includes(g.modelo.gravidade))) {
     linhas.push(`${pintar(CORES[a.gravidade], ROTULO[a.gravidade].toUpperCase().padEnd(8))} ${limpar(a.titulo)}${a.confianca === 'alta' ? '' : ` (confiança ${a.confianca === 'media' ? 'média' : 'baixa'})`}`);
-    linhas.push(`         Onde: ${resumirLista([...new Set(itens.map((i) => nomeAlvo(i.alvo)))], 4)}`);
+    linhas.push(`         Onde: ${resumirLista([...new Set(itens.map((i) => nomeAlvoComHosts(i.alvo, r)))], 4)}`);
     linhas.push(`         Correção: ${limpar(a.correcao).replace(/\n/g, ' ')}`, '');
   }
   const menores = r.achados.filter((a) => a.gravidade === 'baixo' || a.gravidade === 'info').length;

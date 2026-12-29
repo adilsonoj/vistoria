@@ -48,10 +48,11 @@ export function calcularNotaHost(execucoes: Execucao[], achados: Achado[]): Nota
   if (temAlto) valor = Math.min(valor, 79);
   if (temCritico) valor = Math.min(valor, 59);
 
+  const semServico = !CATEGORIAS.some((c) => c !== 'dns' && categorias[c].aplicavel);
   if (!temCritico) {
     const motivo = motivoInconclusivo(execucoes, categorias, cobertura);
     if (motivo) {
-      return { valor: null, letra: null, inconclusiva: true, ...(temAlto && { maximo: 'C' as const }), motivo, cobertura, categorias };
+      return { valor: null, letra: null, inconclusiva: true, ...(temAlto && { maximo: 'C' as const }), ...(semServico && { semServico: true as const }), motivo, cobertura, categorias };
     }
   }
   return { valor, letra: letraDe(valor), inconclusiva: false, cobertura, categorias };
@@ -67,7 +68,7 @@ function motivoInconclusivo(execucoes: Execucao[], categorias: Record<Categoria,
 }
 
 export function calcularNotaDominio(hosts: { host: string; nota: NotaHost }[]): NotaDominio {
-  const hostsInconclusivos = hosts.filter((h) => h.nota.valor === null).length;
+  const hostsInconclusivos = hosts.filter((h) => h.nota.valor === null && !h.nota.semServico).length;
   let pior: { host: string; valor: number } | undefined;
   for (const h of hosts) {
     if (h.nota.valor !== null && (!pior || h.nota.valor < pior.valor)) pior = { host: h.host, valor: h.nota.valor };

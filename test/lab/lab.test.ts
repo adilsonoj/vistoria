@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { lerEntrada } from '../../src/entrada.js';
-import { criarNmap } from '../../src/portas.js';
+import { nmapReal } from '../../src/portas.js';
 import type { Dns } from '../../src/rede/dns.js';
 import { varrer, type Opcoes } from '../../src/varrer.js';
 
@@ -10,7 +10,7 @@ const vazio = async () => [];
 const dns: Dns = { a: async () => ['127.0.0.1'], aaaa: vazio, cname: vazio, txt: vazio, caa: vazio, temDs: async () => true, existe: async () => true };
 
 const varrerLab = (host: string, lab: Opcoes['lab']) => varrer(lerEntrada(host), {
-  rapido: true, autorizados: ['lab.test'], dns, certificados: vazio, subfinder: async () => null, nmap: criarNmap(), intervaloMs: 0,
+  rapido: true, autorizados: ['lab.test'], dns, certificados: vazio, subfinder: async () => null, nmap: nmapReal, intervaloMs: 0,
   nuclei: false, lab: { permitirPrivado: true, ca, ...lab },
 });
 const T = 180_000;
@@ -33,6 +33,15 @@ describe('laboratório', () => {
     for (const x of ['env-exposto', 'git-exposto', 'backup-exposto', 'segredo-em-js', 'listagem-diretorio', 'cookie-inseguro', 'csp-ausente', 'hsts-ausente',
       'versao-exposta', 'certificado-invalido', 'tls-antigo', 'cifra-fraca', 'http-sem-redirecionamento']) expect(regras, x).toContain(x);
     expect(JSON.stringify(r)).not.toMatch(/senha-falsa-do-laboratorio|a1B2c3D4e5F6|valor-de-teste-123/);
+  }, T);
+
+  it('testa de verdade a API atrás do Traefik com 404 na raiz', async () => {
+    const r = await varrerLab('semraiz.lab.test', { somentePortas: [18800, 18843], portaHttps: 18843, portaHttp: 18800 });
+    expect(r.hosts[0]).toMatchObject({ tipo: 'api', nota: { letra: 'F' } });
+    const regras = r.achados.map((a) => a.regra);
+    expect(regras).toContain('env-exposto');
+    expect(regras).not.toContain('http-sem-redirecionamento');
+    expect(regras).not.toContain('certificado-invalido');
   }, T);
 
   it('acha painel do Traefik aberto em porta alternativa', async () => {

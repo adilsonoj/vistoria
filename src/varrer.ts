@@ -4,7 +4,7 @@ import ipaddr from 'ipaddr.js';
 import { classificar } from './classificar.js';
 import { Coletor, executarVerificacao, type Verificacao } from './coletor.js';
 import type { Contexto } from './contexto.js';
-import { descobrirHosts } from './descoberta.js';
+import { descobrirHosts, type BuscarCertificados } from './descoberta.js';
 import { dominioRaiz, type Entrada } from './entrada.js';
 import { mensagemDe } from './erros.js';
 import { classificarHost, type HostClassificado, type IpClassificado } from './escopo.js';
@@ -26,6 +26,8 @@ import { VERSAO, VERSAO_ESQUEMA, VERSAO_REGRAS } from './versao.js';
 
 const TEMPO_TOTAL = 3 * 60 * 60_000;
 const MAX_PORTAS_HTTP_POR_IP = 20;
+/** O que perde o valor se o servidor recusa tudo. TLS e portas não dependem disso. */
+const DEPENDE_DE_CONTEUDO: Verificacao<Contexto>[] = [web, api, paineis, vazamentos];
 const VERIFICACOES: Verificacao<Contexto>[] = [tlsHttps, web, api, paineis, vazamentos];
 
 export interface HostResultado {
@@ -57,7 +59,7 @@ export interface Opcoes {
   rapido: boolean;
   autorizados: string[];
   dns: Dns;
-  certificados: (dominio: string) => Promise<string[]>;
+  certificados: BuscarCertificados;
   subfinder: (dominio: string) => Promise<string[] | null>;
   nmap: RodarNmap;
   nuclei?: boolean;
@@ -178,7 +180,7 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
     let n = 0;
     await emParalelo(alcancaveis, 3, async (ip) => {
       avisar(`Verificando portas de ${ip}...`);
-      const r = await varrerPortas(ip, { rapido: op.rapido, rodarNmap: op.nmap, comuns, ...(op.lab?.somentePortas && { somente: op.lab.somentePortas }) });
+      const r = await varrerPortas(ip, { rapido: op.rapido, rodarNmap: op.nmap, comuns, sinal, ...(op.lab?.somentePortas && { somente: op.lab.somentePortas }) });
       portasPorIp.set(ip, r.abertas);
       const col = new Coletor({ ip });
       registrar(col, 'varredura-portas', r.etapa1, r.motivo);
@@ -200,9 +202,12 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
   async function etapaHost(h: EstadoHost): Promise<void> {
     const ip = ipParaHttp(h);
     if (ip && !op.lab?.semHttp) {
-      const porta = await portaPrincipal(h, ip);
+      const publicos = h.ips.filter((i) => i.tipo !== 'privado' && !i.ip.includes(':'));
+      if (publicos.length > 1) avisos.push(`${h.host} tem ${publicos.length} IPs. As portas de todos foram consideradas, mas o conteúdo foi testado só em ${ip}.`);
+      const [porta, informada] = await Promise.all([portaPrincipal(h, ip), portaInformada(h, ip)]);
       if (porta) await verificarHttp(h, ip, porta, { host: h.host, porta: porta.porta });
-      else {
+      if (informada) await verificarHttp(h, ip, informada, { host: h.host, porta: informada.porta });
+      if (!porta && !informada) {
         const aberta = (portasPorIp.get(ip) ?? []).some((p) => principais().includes(p));
         const direto = h.ips.find((i) => i.ip === ip)?.tipo === 'direto';
         const semVarredura = !geral.execucoes.some((e) => e.regra === 'varredura-portas' && e.alvo.ip === ip && e.status === 'passou');
@@ -222,13 +227,23 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
     }
   }
 
+  function detectar(h: EstadoHost, ip: string, porta: number, preferir?: 'http' | 'https') {
+    return detectarHttp({ ip, porta, nomes: [h.host], sinal, ...(preferir && { preferir }), ...(op.tempoSondaMs && { tempoMs: op.tempoSondaMs }) });
+  }
+
   async function portaPrincipal(h: EstadoHost, ip: string): Promise<PortaHttp | null> {
-    const candidatas = [...(h.host === entrada.host && entrada.porta ? [entrada.porta] : []), ...principais()];
-    for (const porta of candidatas) {
-      const r = await detectarHttp({ ip, porta, nomes: [h.host], sinal, ...(op.tempoSondaMs && { tempoMs: op.tempoSondaMs }) });
-      if (r) return { porta, esquema: r.esquema };
-    }
-    return null;
+    const [https, http80] = principais();
+    const seguro = await detectar(h, ip, https!, 'https');
+    if (seguro) return { porta: https!, esquema: seguro.esquema };
+    const puro = await detectar(h, ip, http80!, 'http');
+    return puro && { porta: http80!, esquema: puro.esquema };
+  }
+
+  /** Porta escrita na URL, quando não é uma das principais. */
+  async function portaInformada(h: EstadoHost, ip: string): Promise<PortaHttp | null> {
+    if (!entrada.porta || h.host !== entrada.host || principais().includes(entrada.porta)) return null;
+    const r = await detectar(h, ip, entrada.porta);
+    return r && { porta: entrada.porta, esquema: r.esquema };
   }
 
   async function verificarHttp(h: EstadoHost, ip: string, { porta, esquema }: PortaHttp, alvo: Alvo): Promise<void> {
@@ -244,16 +259,41 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
       return;
     }
     if (alvo.host) Object.assign(h, { tipo: perfil.tipo, corpoRaiz: perfil.raiz.corpo, redirecionaPara: perfil.redirecionaPara });
+    const etapa1Ok = geral.execucoes.some((e) => e.regra === 'varredura-portas' && e.alvo.ip === ip && e.status === 'passou');
     const ctx: Contexto = {
       dominio, host: h.host, ip, porta, esquema, base, alvo, http: cliente, dns: op.dns, nmap: op.nmap, cnames: h.cnames, perfil, sinal,
       ...(op.lab?.ca && { ca: op.lab.ca }), ...(op.lab?.portaHttp && { porta80: op.lab.portaHttp }),
+      ...(etapa1Ok && { temPorta80: portasPorIp.get(ip)!.includes(principais()[1]!) }), ...(!alvo.host && { nomes: nomesDe(ip) }),
     };
     const doAlvo = new Coletor(alvo);
-    for (const v of VERIFICACOES) doAlvo.juntar(await executarVerificacao(v, ctx, alvo));
-    if (op.nuclei !== false) {
+    // 403 na raiz e em caminho inexistente é bloqueio, não ausência de falhas.
+    const recusouTudo = perfil.raiz.status === 403 && perfil.aleatoria.status === 403;
+    if (recusouTudo) {
+      doAlvo.juntar(await executarVerificacao(tlsHttps, ctx, alvo));
+      for (const r of DEPENDE_DE_CONTEUDO.flatMap((v) => v.regras)) doAlvo.inconclusivo(r, RECUSOU);
+    } else {
+      for (const v of VERIFICACOES) doAlvo.juntar(await executarVerificacao(v, ctx, alvo));
+      if (await passouABloquear(cliente, base, perfil.aleatoria.status)) {
+        const regras = DEPENDE_DE_CONTEUDO.flatMap((v) => v.regras);
+        for (const e of doAlvo.execucoes) if (e.status === 'passou' && regras.includes(e.regra)) Object.assign(e, { status: 'inconclusivo', motivo: 'O servidor passou a bloquear a varredura antes do fim.' });
+      }
+    }
+    if (op.nuclei !== false && !recusouTudo) {
       doAlvo.juntar(await executarVerificacao(nuclei, { ...ctx, jaAchadas: doAlvo.achados.map((a) => a.regra) }, alvo));
     }
     geral.juntar(doAlvo);
+  }
+}
+
+const RECUSOU = 'O servidor recusou todas as requisições (403). Pode ser um firewall de aplicação.';
+
+/** Repete um caminho inexistente no fim: se a resposta virou bloqueio, o que "passou" não é confiável. */
+async function passouABloquear(http: ClienteHttp, base: string, antes: number): Promise<boolean> {
+  try {
+    const { status } = await http.pedir(`${base}/scan-${Date.now().toString(36)}`);
+    return status !== antes && [403, 429, 503].includes(status);
+  } catch {
+    return true;
   }
 }
 

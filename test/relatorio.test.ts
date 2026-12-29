@@ -47,6 +47,16 @@ describe('HTML', () => {
   });
 });
 
+describe('achado por IP', () => {
+  it('mostra quais hosts usam o IP', () => {
+    const col = new Coletor({ ip: '8.8.4.4', porta: 6379 });
+    col.falhou('servico-sem-autenticacao', { evidencia: 'x' });
+    const com = { ...r, achados: col.achados };
+    expect(gerarHtml(com)).toMatch(/8\.8\.4\.4:6379 \(a\.com\)/);
+    expect(resumoTerminal(com, false)).toMatch(/8\.8\.4\.4:6379 \(a\.com\)/);
+  });
+});
+
 describe('terminal', () => {
   it('remove sequências de controle do alvo', () => {
     const t = resumoTerminal(r, false);

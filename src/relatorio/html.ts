@@ -1,10 +1,12 @@
 import { CATEGORIAS } from '../nota.js';
 import type { Categoria, NotaHost } from '../tipos.js';
 import type { HostResultado, Resultado } from '../varrer.js';
-import { agrupar, AVISO_ALCANCE, AVISO_REDE, limpar, naoTestados, nomeAlvo, ROTULO, ROTULO_TIPO, textoNota, type Grupo } from './texto.js';
+import { agrupar, AVISO_ALCANCE, AVISO_REDE, limpar, naoTestados, nomeAlvoComHosts, ROTULO, ROTULO_TIPO, textoNota, type Grupo } from './texto.js';
 
 const esc = (v: unknown) => limpar(String(v)).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`).replace(/&#60;/g, '&lt;').replace(/&#62;/g, '&gt;');
 const NOMES: Record<Categoria, string> = { portas: 'Portas e painéis', vazamentos: 'Vazamentos', tls: 'HTTPS', web: 'Web', api: 'API', dns: 'DNS e e-mail' };
+
+const PLURAL = { critico: 'críticos', alto: 'altos', medio: 'médios', baixo: 'baixos', info: 'informativos' };
 
 const CSS = `
 :root{--fundo:#f6f7f8;--papel:#fff;--texto:#1b2126;--suave:#5b6670;--linha:#dde2e6;--critico:#a3123a;--alto:#c2410c;--medio:#946200;--baixo:#1d6a96;--info:#5b6670;--bom:#1f7a4d}
@@ -37,12 +39,12 @@ export function gerarHtml(r: Resultado): string {
 <header class="topo">${blocoNota(r)}<div><h1>${esc(r.entrada.host)}</h1>
 <p class="suave">${esc(data)}, ${r.hosts.length} ${r.hosts.length === 1 ? 'endereço' : 'endereços'}${r.rapido ? ', modo rápido' : ''}</p>
 ${r.nota.piorHost && r.hosts.length > 1 ? `<p>A nota é a do endereço em pior situação: ${esc(r.nota.piorHost)}.</p>` : ''}
-${r.nota.hostsInconclusivos && !r.nota.inconclusiva ? `<p>Resultado parcial: ${r.nota.hostsInconclusivos} sem resultado conclusivo.</p>` : ''}</div></header>
-<ul class="contagem">${(['critico', 'alto', 'medio', 'baixo', 'info'] as const).map((g) => `<li><b class="${g}">${conta(g)}</b> ${ROTULO[g].toLowerCase()}</li>`).join('')}</ul>
+${r.nota.hostsInconclusivos && !r.nota.inconclusiva ? `<p>Resultado parcial: ${r.nota.hostsInconclusivos} ${r.nota.hostsInconclusivos === 1 ? 'endereço' : 'endereços'} sem resultado conclusivo.</p>` : ''}</div></header>
+<ul class="contagem">${(['critico', 'alto', 'medio', 'baixo', 'info'] as const).map((g) => `<li><b class="${g}">${conta(g)}</b> ${conta(g) === 1 ? ROTULO[g].toLowerCase() : PLURAL[g]}</li>`).join('')}</ul>
 ${r.completo ? '' : '<div class="aviso"><p><strong>A varredura foi interrompida.</strong> O resultado está incompleto.</p></div>'}
 <h2>Endereços</h2><div class="rolagem"><table><thead><tr><th>Endereço</th><th>Nota</th><th>Testado</th><th>Tipo</th><th>IP</th><th>Portas abertas</th>${CATEGORIAS.map((c) => `<th>${NOMES[c]}</th>`).join('')}</tr></thead><tbody>
 ${[...r.hosts].sort((a, b) => (a.nota.valor ?? 101) - (b.nota.valor ?? 101)).map(linhaHost).join('\n')}</tbody></table></div>
-<h2>O que corrigir</h2>${grupos.length ? grupos.map(cartao).join('\n') : '<p>Nenhum achado.</p>'}
+<h2>O que corrigir</h2>${grupos.length ? grupos.map((g) => cartao(g, r)).join('\n') : '<p>Nenhum achado.</p>'}
 ${faltou.length ? `<h2>Não testado</h2><p>Estes testes não terminaram. Não significa que está tudo certo.</p><ul>${faltou.map((x) => `<li><strong>${esc(x.motivo)}</strong> ${esc(x.teste)}. <span class="suave">${esc(x.alvos.join(', '))}</span></li>`).join('')}</ul>` : ''}
 ${r.avisos.length ? `<h2>Avisos</h2><ul>${r.avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
 <div class="aviso"><p>${AVISO_ALCANCE}</p><p>${AVISO_REDE}</p></div>
@@ -65,10 +67,10 @@ function linhaHost(h: HostResultado): string {
 <td>${h.portas.join(', ') || (h.ips.some((i) => i.tipo === 'direto') ? 'Nenhuma encontrada' : 'Não verificadas')}</td>${CATEGORIAS.map((c) => celula(h.nota, c)).join('')}</tr>`;
 }
 
-function cartao({ modelo: a, itens }: Grupo): string {
+function cartao({ modelo: a, itens }: Grupo, r: Resultado): string {
   const confianca = a.confianca === 'alta' ? '' : `, confiança ${a.confianca === 'media' ? 'média' : 'baixa'}`;
   return `<article class="achado"><div class="g ${a.gravidade}">${ROTULO[a.gravidade]}${confianca}</div><h3>${esc(a.titulo)}</h3>
 <p>${esc(a.impacto)}</p><p><strong>Como corrigir:</strong> ${esc(a.correcao)}</p>
 <details${itens.length <= 3 ? ' open' : ''}><summary>${itens.length === 1 ? 'Onde foi encontrado' : `Onde foi encontrado (${itens.length})`}</summary>
-${itens.map((i) => `<p><strong>${esc(nomeAlvo(i.alvo))}</strong></p><pre>${esc(i.evidencia)}</pre>`).join('')}</details></article>`;
+${itens.map((i) => `<p><strong>${esc(nomeAlvoComHosts(i.alvo, r))}</strong></p><pre>${esc(i.evidencia)}</pre>`).join('')}</details></article>`;
 }

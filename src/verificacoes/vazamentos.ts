@@ -19,7 +19,7 @@ const NOME_SEGREDO = /PASS|SECRET|TOKEN|KEY|CREDENTIAL|DATABASE_URL|MONGO|REDIS_
 const NOME_PUBLICO = /^(VITE|NEXT_PUBLIC|REACT_APP|NUXT_PUBLIC|PUBLIC|EXPO_PUBLIC)_/;
 
 function testarEnv(r: Resposta): Deteccao {
-  const linhas = [...r.corpo.matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*)$/gm)];
+  const linhas = [...r.corpo.matchAll(/^[ \t]{0,20}(?:export[ \t]{1,5})?([A-Z][A-Z0-9_]{0,100})[ \t]{0,5}=[ \t]{0,5}(.*)$/gm)];
   if (!linhas.length || r.corpo.trimStart().startsWith('<')) return null;
   const secretas = linhas.filter(([, nome, valor]) => valor!.trim().replace(/["']/g, '') && NOME_SEGREDO.test(nome!) && !NOME_PUBLICO.test(nome!));
   const lista = linhas.slice(0, 15).map(([, nome]) => nome).join(', ');
@@ -40,10 +40,10 @@ function testarBackup(r: Resposta): Deteccao {
 const PROCURAS: Procura[] = [
   { regra: 'env-exposto', caminhos: ['/.env', '/.env.local', '/.env.production', '/.env.prod', '/.env.backup', '/.env.old', '/api/.env', '/backend/.env'], testar: testarEnv },
   { regra: 'git-exposto', caminhos: ['/.git/HEAD', '/.git/config'], testar: (r) =>
-    /^(ref: refs\/|[0-9a-f]{40}\s*$)/.test(r.corpo) || /^\s*\[core\]/.test(r.corpo) ? { evidencia: `Início do arquivo: ${r.corpo.trim().slice(0, 80)}` } : null },
+    /^(ref: refs\/|[0-9a-f]{40}\s*$)/.test(r.corpo) || /^\s{0,20}\[core\]/.test(r.corpo) ? { evidencia: `Início do arquivo: ${r.corpo.trim().slice(0, 80)}` } : null },
   { regra: 'backup-exposto', caminhos: ['/backup.zip', '/backup.tar.gz', '/backup.sql', '/dump.sql', '/db.sql', '/database.sql', '/site.zip', '/www.zip', '/backup.sql.gz'], testar: testarBackup },
   { regra: 'arquivo-config-exposto', caminhos: ['/docker-compose.yml', '/docker-compose.yaml', '/compose.yaml', '/.npmrc', '/wp-config.php.bak'], testar: (r) =>
-    /^services:\s*$/m.test(r.corpo) || /_authToken=/.test(r.corpo) || /DB_PASSWORD/.test(r.corpo) ? { evidencia: 'O conteúdo corresponde a um arquivo de configuração.' } : null },
+    /^services:[ \t]{0,20}\r?$/m.test(r.corpo) || /_authToken=/.test(r.corpo) || /DB_PASSWORD/.test(r.corpo) ? { evidencia: 'O conteúdo corresponde a um arquivo de configuração.' } : null },
   { regra: 'actuator-exposto', caminhos: ['/actuator/env', '/actuator/configprops', '/actuator'], testar: (r) => {
     const j = lerJson(r);
     if (j?.propertySources || j?.contexts) return { evidencia: 'O endpoint devolve a configuração da aplicação.' };
@@ -111,7 +111,7 @@ async function scripts({ http, base, perfil, dominio }: Contexto, col: Coletor):
       const r = await http.pedir(url, { seguir: true });
       if (r.status !== 200 || ehHtml(r)) continue;
       textos.push({ url, texto: r.corpo });
-      const ref = /\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(r.corpo)?.[1];
+      const ref = /\/\/[#@] sourceMappingURL=(\S+)\s*$/.exec(r.corpo.slice(-2000))?.[1];
       if (!ref || ref.startsWith('data:') || mapa) continue;
       const alvo = new URL(ref, url);
       if (dominioRaiz(alvo.hostname) !== dominio) continue;

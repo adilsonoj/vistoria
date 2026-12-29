@@ -21,7 +21,15 @@ export function nomeAlvo(a: Alvo): string {
   return a.porta && !(a.host && (a.porta === 443 || a.porta === 80)) ? `${nome}:${a.porta}` : nome;
 }
 
+/** Achado de IP mostra quais hosts usam aquele IP. */
+export function nomeAlvoComHosts(a: Alvo, r: Resultado): string {
+  if (a.host || !a.ip) return nomeAlvo(a);
+  const hosts = r.hosts.filter((h) => h.ips.some((i) => i.ip === a.ip)).map((h) => h.host);
+  return hosts.length ? `${nomeAlvo(a)} (${resumirLista(hosts, 5)})` : nomeAlvo(a);
+}
+
 export function textoNota(n: NotaHost | NotaDominio): string {
+  if ('semServico' in n && n.semServico) return 'Sem serviço';
   if (n.letra) return `${n.letra} (${n.valor})`;
   return 'maximo' in n && n.maximo ? `Inconclusiva, no máximo ${n.maximo}` : 'Inconclusiva';
 }

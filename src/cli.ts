@@ -7,7 +7,7 @@ import { buscarCertificados, rodarSubfinder } from './descoberta.js';
 import { doctor, lerVersoes } from './doctor.js';
 import { lerEntrada } from './entrada.js';
 import { ErroAutorizacao, mensagemDe } from './erros.js';
-import { criarNmap } from './portas.js';
+import { nmapReal } from './portas.js';
 import { criarDns } from './rede/dns.js';
 import { criarGravador } from './relatorio/gravar.js';
 import { resumoTerminal } from './relatorio/terminal.js';
@@ -47,8 +47,8 @@ async function executar(url: string, f: Flags): Promise<number> {
   const { subfinder: _s, ...versoes } = await lerVersoes();
   const gravador = criarGravador(entrada.host, new Date());
   const r = await varrer(entrada, {
-    rapido: f.rapido ?? false, autorizados, dns: criarDns(), certificados: (d) => buscarCertificados(d),
-    subfinder: (d) => rodarSubfinder(d, ac.signal), nmap: criarNmap(ac.signal), versoes, sinal: ac.signal,
+    rapido: f.rapido ?? false, autorizados, dns: criarDns(), certificados: (d, o) => buscarCertificados(d, { ...o, sinal: ac.signal }),
+    subfinder: (d) => rodarSubfinder(d, ac.signal), nmap: nmapReal, versoes, sinal: ac.signal,
     aoProgredir: progresso, aoParcial: (p) => { gravador.gravar(p); },
   });
   const arquivos = gravador.gravar(r);

@@ -82,6 +82,25 @@ describe('varrer', () => {
     expect(r.hosts.filter((h) => h.nota.letra === 'F').map((h) => h.host)).toEqual(['a.exemplo.com.br', 'b.exemplo.com.br']);
   });
 
+  it('servidor que recusa tudo com 403 não recebe nota boa', async () => {
+    const http = await servidor((_q, s) => { s.writeHead(403).end('Forbidden'); });
+    const r = await rodar({ dns: local(), nmap: nmapCom([http]), lab: lab(http) });
+    expect(r.hosts[0]!.nota.inconclusiva).toBe(true);
+    expect(r.execucoes.find((e) => e.regra === 'env-exposto')).toMatchObject({ status: 'inconclusivo', motivo: expect.stringMatching(/recusou/) });
+  });
+  it('bloqueio com 403 no meio da varredura invalida os testes aprovados', async () => {
+    let n = 0;
+    const http = await servidor((_q, s) => { if (++n > 35) s.writeHead(403).end('x'); else s.writeHead(200, { 'content-type': 'text/html' }).end('<html></html>'); });
+    const r = await rodar({ dns: local(), nmap: nmapCom([http]), lab: lab(http) });
+    expect(r.execucoes.find((e) => e.regra === 'env-exposto')!.status).toBe('inconclusivo');
+  });
+  it('porta informada na URL é verificada além das portas padrão', async () => {
+    const extra = await servidor(paginas({ '/': '<html></html>', '/.env': 'DB_PASSWORD=super-secreta-123' }));
+    const http = await servidor(paginas({ '/': '<html></html>', '/.git/HEAD': 'ref: refs/heads/main' }));
+    const r = await rodar({ url: `http://${H}:${extra}`, dns: local(), nmap: nmapCom([http, extra]), lab: lab(http, [http, extra]) });
+    expect(r.achados.map((a) => a.regra)).toEqual(expect.arrayContaining(['env-exposto', 'git-exposto']));
+    expect(r.achados.filter((a) => a.regra === 'env-exposto')).toHaveLength(1);
+  });
   it('grava parcial ao fim de cada host', async () => {
     const http = await servidor(paginas({ '/': '<html></html>' }));
     const parcial = vi.fn();

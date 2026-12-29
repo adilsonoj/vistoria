@@ -23,7 +23,7 @@ scan doctor
 
 Sem instalar o comando: `pnpm scan exemplo.com.br`.
 
-O Nuclei e o subfinder são opcionais. Sem eles, a varredura é menos completa e o relatório informa o que não rodou.
+O Nuclei e o subfinder são opcionais. Sem eles, a varredura é menos completa e o relatório informa o que não rodou. Com o Nuclei, conte cerca de 5 minutos a mais por endereço, com até 4 em paralelo. O limite total é de 3 horas.
 
 ## Antes de usar
 

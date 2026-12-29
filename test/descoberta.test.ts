@@ -40,10 +40,12 @@ describe('buscarCertificados', () => {
     const falso = (async (u: string) => u.includes('crt.sh')
       ? new Response('erro', { status: 502 })
       : Response.json([{ dns_names: [`a.${D}`, `b.${D}`] }])) as unknown as typeof fetch;
-    expect(await buscarCertificados(D, falso)).toEqual([`a.${D}`, `b.${D}`]);
+    const avisos: string[] = [];
+    expect(await buscarCertificados(D, { buscar: falso, avisar: (t) => avisos.push(t) })).toEqual([`a.${D}`, `b.${D}`]);
+    expect(avisos.join()).toMatch(/crt\.sh/);
   });
   it('lê vários nomes por certificado no crt.sh', async () => {
     const falso = (async () => Response.json([{ name_value: `a.${D}\nb.${D}` }])) as unknown as typeof fetch;
-    expect(await buscarCertificados(D, falso)).toEqual([`a.${D}`, `b.${D}`]);
+    expect(await buscarCertificados(D, { buscar: falso })).toEqual([`a.${D}`, `b.${D}`]);
   });
 });

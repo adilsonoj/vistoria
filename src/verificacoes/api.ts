@@ -7,7 +7,12 @@ const MAX_OPERACOES = 30;
 const ORIGEM_TESTE = 'https://origem-de-teste.example';
 /** GET que, pelo nome, pode executar uma ação. Nunca é chamado. */
 const PARECE_ACAO = /log-?out|sign-?out|delet|remov|send|enviar|run|exec|trigger|cron|job|hook|callback|reset|sync|export|import|start|stop|restart|refresh|generat|gerar|process|cancel|confirm|approv|aprovar|pay|revok|clear|flush|purge|migrat|seed/i;
-const STACK = /\bat .+\(?(?:[\w.\-/\\: ]+):\d+:\d+\)?|Traceback \(most recent call last\)|\bat [\w$.]+\([\w$]+\.java:\d+\)|\.php(?:\(\d+\)| on line \d+)|goroutine \d+ \[|\bin [\w<>.]+ in .+\.cs:line \d+/;
+/** Trechos típicos de cada linguagem. Aplicados por linha curta, para um corpo hostil não travar o processo. */
+const STACK = /\.(?:[cm]?[jt]sx?):\d{1,6}:\d{1,6}|Traceback \(most recent call last\)|\([\w$]{1,60}\.java:\d{1,6}\)|\.php(?:\(\d{1,6}\)| on line \d)|goroutine \d{1,9} \[|\.cs:line \d/;
+
+function acharStack(corpo: string): string | undefined {
+  return corpo.slice(0, 200_000).split(/\r?\n|\\n/, 1000).map((l) => l.slice(0, 500)).find((l) => STACK.test(l))?.trim();
+}
 
 export const api: Verificacao<Contexto> = {
   nome: 'API',
@@ -18,9 +23,11 @@ export const api: Verificacao<Contexto> = {
   async executar(ctx, col) {
     const { perfil, http, base } = ctx;
     if (perfil.openapi) col.falhou('openapi-publico', { local: perfil.openapi.caminho, evidencia: `${base}${perfil.openapi.caminho} mostra a documentação sem login.` });
+    else if (perfil.buscaIncompleta) col.inconclusivo('openapi-publico', perfil.buscaIncompleta);
     else col.passou('openapi-publico');
 
-    if (!perfil.graphql) col.naoAplicavel('graphql-introspeccao', 'Não foi encontrado GraphQL.');
+    if (!perfil.graphql && perfil.buscaIncompleta) col.inconclusivo('graphql-introspeccao', perfil.buscaIncompleta);
+    else if (!perfil.graphql) col.naoAplicavel('graphql-introspeccao', 'Não foi encontrado GraphQL.');
     else if (perfil.graphql.introspeccao) col.falhou('graphql-introspeccao', { local: perfil.graphql.caminho, evidencia: `${base}${perfil.graphql.caminho} respondeu à consulta de tipos.` });
     else col.passou('graphql-introspeccao');
 
@@ -36,8 +43,8 @@ export const api: Verificacao<Contexto> = {
 
     // O "%ff" é um caminho inválido comum, que revela frameworks em modo de desenvolvimento.
     const invalida = await http.pedir(`${base}/scan-${randomBytes(4).toString('hex')}%ff`);
-    const comStack = [perfil.aleatoria, invalida, perfil.raiz].find((r) => r.status >= 400 && STACK.test(r.corpo));
-    if (comStack) col.falhou('stack-trace', { evidencia: `Resposta ${comStack.status}: ${STACK.exec(comStack.corpo)![0].slice(0, 200)}` });
+    const comStack = [perfil.aleatoria, invalida, perfil.raiz].find((r) => r.status >= 400 && acharStack(r.corpo));
+    if (comStack) col.falhou('stack-trace', { evidencia: `Resposta ${comStack.status}: ${acharStack(comStack.corpo)!.slice(0, 200)}` });
     else col.passou('stack-trace');
 
     const comLimite = [perfil.raiz, perfil.aleatoria, c].some((r) => Object.keys(r.headers).some((n) => /^(x-)?ratelimit|^x-rate-limit/.test(n)));

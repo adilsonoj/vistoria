@@ -28,8 +28,9 @@ services:
   traefik:
     image: traefik:v3.6.9
     command: ["--api.insecure=true", "--providers.file.filename=/etc/traefik/dinamico.yml", "--entrypoints.traefik.address=:8080",
-      "--entrypoints.pgliberado.address=:5432", "--entrypoints.pgbloqueado.address=:5433", "--ping=true"]
-    ports: ["127.0.0.1:18090:8080", "127.0.0.1:15433:5432", "127.0.0.1:15434:5433"]
+      "--entrypoints.pgliberado.address=:5432", "--entrypoints.pgbloqueado.address=:5433", "--ping=true",
+      "--entrypoints.web.address=:8000", "--entrypoints.websecure.address=:8443"]
+    ports: ["127.0.0.1:18090:8080", "127.0.0.1:15433:5432", "127.0.0.1:15434:5433", "127.0.0.1:18800:8000", "127.0.0.1:18843:8443"]
     volumes: ["./traefik.yml:/etc/traefik/dinamico.yml:ro", "./certs:/certs:ro"]
     depends_on: { postgres: { condition: service_healthy } }
     healthcheck: { test: ["CMD", "traefik", "healthcheck", "--ping"], interval: 1s, retries: 30 }

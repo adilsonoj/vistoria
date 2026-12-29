@@ -1,7 +1,9 @@
 import tls from 'node:tls';
 import type { Verificacao } from '../coletor.js';
 import type { Contexto } from '../contexto.js';
-import { destinoDe } from '../rede/http.js';
+import { ehSemRota } from '../classificar.js';
+import { mensagemDe } from '../erros.js';
+import { destinoDe, type Resposta } from '../rede/http.js';
 
 const DIAS_ALERTA = 21;
 const CIFRA_FRACA = /RC4|3DES|_DES_|NULL|EXPORT|_anon_|_MD5$|IDEA|_SEED_/;
@@ -25,12 +27,18 @@ export const tlsHttps: Verificacao<Contexto> = {
       for (const r of ['certificado-invalido', 'certificado-vencendo', 'hsts-ausente', 'tls-antigo', 'cifra-fraca'] as const) col.naoAplicavel(r, 'A porta não usa HTTPS.');
       const { raiz } = ctx.perfil;
       const paraHttps = raiz.url.startsWith('https:') || destinoDe(raiz, raiz.url)?.protocol === 'https:';
-      if (paraHttps) col.passou('http-sem-redirecionamento');
+      if (ehSemRota(raiz)) col.naoAplicavel('http-sem-redirecionamento', 'A porta não entrega conteúdo.');
+      else if (paraHttps) col.passou('http-sem-redirecionamento');
       else col.falhou('http-sem-redirecionamento', { evidencia: `${ctx.base}/ respondeu ${raiz.status} sem usar HTTPS.` });
       return;
     }
 
-    const cert = await lerCertificado(ctx);
+    let cert = await lerCertificado(ctx, ctx.host);
+    // Em porta extra, o certificado pode ser de qualquer host daquele IP.
+    for (const nome of (ctx.nomes ?? []).slice(0, 20)) {
+      if (cert.erro !== 'ERR_TLS_CERT_ALTNAME_INVALID') break;
+      if (nome !== ctx.host) cert = await lerCertificado(ctx, nome);
+    }
     if (cert.erro) col.falhou('certificado-invalido', { evidencia: MOTIVOS[cert.erro] ?? `Validação recusada: ${cert.erro}.` });
     else col.passou('certificado-invalido');
     const dias = Math.floor((cert.validoAte.getTime() - Date.now()) / 86_400_000);
@@ -43,22 +51,28 @@ export const tlsHttps: Verificacao<Contexto> = {
     if (maxAge > 0) col.passou('hsts-ausente');
     else col.falhou('hsts-ausente', { evidencia: 'A resposta HTTPS não traz Strict-Transport-Security.' });
 
-    await redirecionamento(ctx, col);
+    await redirecionamento(ctx, propria, col);
     await cifras(ctx, col);
   },
 };
 
-async function redirecionamento({ host, http, porta80 = 80 }: Contexto, col: Parameters<typeof tlsHttps.executar>[1]): Promise<void> {
-  let r;
+async function redirecionamento({ host, http, porta80 = 80, temPorta80, alvo }: Contexto, https: Resposta, col: Parameters<typeof tlsHttps.executar>[1]): Promise<void> {
+  const regra = 'http-sem-redirecionamento';
+  if (!alvo.host) { col.naoAplicavel(regra, 'A porta 80 é verificada em cada endereço.'); return; }
+  if (temPorta80 === false) { col.passou(regra); return; }
+  let r: Resposta;
   try {
     r = await http.pedir(`http://${host}:${porta80}/`, { seguir: true });
-  } catch {
-    col.passou('http-sem-redirecionamento'); // Sem HTTP não há o que redirecionar.
+  } catch (e) {
+    // Só a recusa prova que não há HTTP. Demora ou queda pode ser bloqueio.
+    if ((e as NodeJS.ErrnoException).code === 'ECONNREFUSED') col.passou(regra);
+    else col.inconclusivo(regra, mensagemDe(e));
     return;
   }
   const seguro = r.url.startsWith('https:') || destinoDe(r, r.url)?.protocol === 'https:';
-  if (seguro || r.status >= 400) col.passou('http-sem-redirecionamento');
-  else col.falhou('http-sem-redirecionamento', { evidencia: `http://${host}/ respondeu ${r.status} sem levar para HTTPS.` });
+  const mesmaAplicacao = r.status === https.status && r.corpo === https.corpo && !ehSemRota(r);
+  if (seguro || (r.status >= 400 && !mesmaAplicacao)) col.passou(regra);
+  else col.falhou(regra, { evidencia: `http://${host}/ respondeu ${r.status} sem levar para HTTPS.` });
 }
 
 async function cifras({ nmap, ip, porta, host }: Contexto, col: Parameters<typeof tlsHttps.executar>[1]): Promise<void> {
@@ -88,7 +102,7 @@ export function lerCifras(xml: string): Record<string, string[]> | null {
   return r;
 }
 
-function lerCertificado({ ip, porta, host, ca, sinal }: Contexto): Promise<{ erro?: string; validoAte: Date }> {
+function lerCertificado({ ip, porta, ca, sinal }: Contexto, host: string): Promise<{ erro?: string; validoAte: Date }> {
   return new Promise((resolve, reject) => {
     const s = tls.connect({
       host: ip, port: porta, servername: host, rejectUnauthorized: false, ...(sinal && { signal: sinal }),

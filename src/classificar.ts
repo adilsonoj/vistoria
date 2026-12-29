@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Perfil } from './contexto.js';
-import { destinoDe, type ClienteHttp, type Resposta } from './rede/http.js';
+import { mensagemDe } from './erros.js';
+import { destinoDe, ErroBloqueio, type ClienteHttp, type OpcoesPedido, type Resposta } from './rede/http.js';
 
 const CAMINHOS_OPENAPI = [
   '/openapi.json', '/swagger.json', '/api-docs', '/v3/api-docs', '/v2/api-docs', '/swagger/v1/swagger.json', '/api/openapi.json',
@@ -13,6 +14,8 @@ export function lerJson(r: Resposta): any {
   if (ehHtml(r)) return undefined;
   try { return JSON.parse(r.corpo); } catch { return undefined; }
 }
+/** Resposta padrão do Traefik e de servidores Go quando não há rota. */
+export const ehSemRota = (r: Resposta) => r.status === 404 && r.corpo.trim() === '404 page not found';
 const ehJson = (r: Resposta) => { const j = lerJson(r); return typeof j === 'object' && j !== null; };
 
 export async function classificar(http: ClienteHttp, base: string, caminhoBase: string): Promise<Perfil> {
@@ -29,24 +32,37 @@ export async function classificar(http: ClienteHttp, base: string, caminhoBase: 
     if (new URL(r.url).hostname === host && !(ehHtml(raiz) && raiz.status < 400) && r.status < 400) raiz = r;
   }
   const prefixos = caminhoBase === '/' ? [''] : ['', caminhoBase];
-  const openapi = await acharOpenapi(http, base, prefixos, aleatoria);
-  const graphql = await acharGraphql(http, base, prefixos);
+  let buscaIncompleta: string | undefined;
+  // Um erro isolado aqui não pode derrubar os outros testes do host.
+  const tentar = async (url: string, op?: OpcoesPedido) => {
+    try {
+      return await http.pedir(url, op);
+    } catch (e) {
+      if (e instanceof ErroBloqueio) throw e;
+      buscaIncompleta = mensagemDe(e);
+      return null;
+    }
+  };
+  const openapi = await acharOpenapi(tentar, base, prefixos, aleatoria);
+  const graphql = await acharGraphql(tentar, base, prefixos);
 
   const web = ehHtml(raiz) && raiz.status < 400;
   // O Express responde "Cannot GET /" quando não há rota na raiz.
   const api = jsonNaBase || ehJson(aleatoria) || !!openapi || !!graphql || /Cannot GET \//.test(raiz.corpo);
   return {
     tipo: web && api ? 'ambos' : web ? 'web' : api ? 'api' : 'indefinido', raiz, aleatoria,
-    ...(openapi && { openapi }), ...(graphql && { graphql }),
+    ...(openapi && { openapi }), ...(graphql && { graphql }), ...(buscaIncompleta && { buscaIncompleta }),
   };
 }
 
-async function acharOpenapi(http: ClienteHttp, base: string, prefixos: string[], aleatoria: Resposta): Promise<Perfil['openapi']> {
+type Tentar = (url: string, op?: OpcoesPedido) => Promise<Resposta | null>;
+
+async function acharOpenapi(tentar: Tentar, base: string, prefixos: string[], aleatoria: Resposta): Promise<Perfil['openapi']> {
   let interfaceWeb: Perfil['openapi'];
   for (const p of prefixos) {
     for (const c of CAMINHOS_OPENAPI) {
-      const r = await http.pedir(base + p + c, { seguir: true });
-      if (r.status !== 200 || r.corpo === aleatoria.corpo) continue;
+      const r = await tentar(base + p + c, { seguir: true });
+      if (!r || r.status !== 200 || r.corpo === aleatoria.corpo) continue;
       const doc = lerJson(r);
       if (doc?.paths && (doc.openapi || doc.swagger)) return { caminho: p + c, doc };
       if (!interfaceWeb && /swagger-ui|SwaggerUIBundle|<redoc|id="redoc|@scalar\/api-reference/i.test(r.corpo)) interfaceWeb = { caminho: p + c };
@@ -55,9 +71,11 @@ async function acharOpenapi(http: ClienteHttp, base: string, prefixos: string[],
   return interfaceWeb;
 }
 
-async function acharGraphql(http: ClienteHttp, base: string, prefixos: string[]): Promise<Perfil['graphql']> {
-  const consultar = async (caminho: string, query: string) =>
-    lerJson(await http.pedir(base + caminho, { metodo: 'POST', headers: { 'content-type': 'application/json' }, corpo: JSON.stringify({ query }) }));
+async function acharGraphql(tentar: Tentar, base: string, prefixos: string[]): Promise<Perfil['graphql']> {
+  const consultar = async (caminho: string, query: string) => {
+    const r = await tentar(base + caminho, { metodo: 'POST', headers: { 'content-type': 'application/json' }, corpo: JSON.stringify({ query }) });
+    return r && lerJson(r);
+  };
   for (const caminho of new Set(['/graphql', '/api/graphql', ...prefixos.map((p) => `${p}/graphql`)])) {
     const r = await consultar(caminho, '{__typename}');
     if (typeof r?.data?.__typename !== 'string') continue;

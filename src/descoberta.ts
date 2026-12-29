@@ -8,10 +8,12 @@ import { emParalelo } from './util.js';
 
 const MAX_HOSTS = 300;
 
+export type BuscarCertificados = (dominio: string, op: { avisar: (texto: string) => void }) => Promise<string[]>;
+
 interface OpcoesDescoberta {
   dominio: string;
   dns: Dns;
-  certificados: (dominio: string) => Promise<string[]>;
+  certificados: BuscarCertificados;
   /** null quando a ferramenta não está instalada. */
   subfinder: (dominio: string) => Promise<string[] | null>;
 }
@@ -26,7 +28,7 @@ export async function descobrirHosts({ dominio, dns, certificados, subfinder }: 
     }
   };
 
-  const [ct, sf] = await Promise.allSettled([certificados(dominio), subfinder(dominio)]);
+  const [ct, sf] = await Promise.allSettled([certificados(dominio, { avisar: (t) => avisos.push(t) }), subfinder(dominio)]);
   if (ct.status === 'fulfilled') incluir(ct.value);
   else avisos.push(`A busca por certificados públicos falhou (${mensagemDe(ct.reason)}). Podem faltar subdomínios.`);
   if (sf.status === 'fulfilled' && sf.value) incluir(sf.value);
@@ -55,18 +57,22 @@ export async function descobrirHosts({ dominio, dns, certificados, subfinder }: 
   return { hosts: hosts.slice(0, MAX_HOSTS), avisos };
 }
 
+interface OpcoesCertificados { buscar?: typeof fetch; sinal?: AbortSignal; avisar?: (texto: string) => void }
+
 /** Certificate Transparency: crt.sh e, se falhar, Cert Spotter. */
-export async function buscarCertificados(dominio: string, buscar: typeof fetch = fetch): Promise<string[]> {
+export async function buscarCertificados(dominio: string, { buscar = fetch, sinal, avisar }: OpcoesCertificados = {}): Promise<string[]> {
   const ler = async (url: string) => {
-    const r = await buscar(url, { signal: AbortSignal.timeout(30_000) });
+    const r = await buscar(url, { signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(sinal ? [sinal] : [])]) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return (await r.json()) as Record<string, unknown>[];
   };
   try {
     const certs = await ler(`https://crt.sh/?q=${encodeURIComponent(`%.${dominio}`)}&output=json`);
     return [...new Set(certs.flatMap((c) => String(c.name_value ?? '').split('\n')))].filter(Boolean);
-  } catch {
+  } catch (e) {
+    if (sinal?.aborted) throw e;
     const certs = await ler(`https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(dominio)}&include_subdomains=true&expand=dns_names`);
+    avisar?.('O crt.sh não respondeu. Foi usada uma fonte menos completa, e podem faltar subdomínios.');
     return [...new Set(certs.flatMap((c) => (c.dns_names as string[] | undefined) ?? []))];
   }
 }

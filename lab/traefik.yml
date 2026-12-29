@@ -1,4 +1,10 @@
 # Mesmo Postgres por duas portas: uma liberada e outra com allowlist que nega o scanner.
+# API sem página na raiz, servida só em HTTPS, com um .env exposto.
+http:
+  routers:
+    api: { entryPoints: [websecure], rule: "Host(`semraiz.lab.test`)", service: api, tls: {} }
+  services:
+    api: { loadBalancer: { servers: [{ url: "http://nginx:8083" }] } }
 tcp:
   routers:
     liberado: { entryPoints: [pgliberado], rule: "HostSNI(`db.lab.test`)", service: pg, tls: {} }

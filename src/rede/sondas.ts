@@ -1,5 +1,6 @@
 import net, { isIP, type Socket } from 'node:net';
 import tls from 'node:tls';
+import { emParalelo } from '../util.js';
 
 export type Protocolo = 'redis' | 'postgres' | 'mongodb' | 'mysql' | 'amqp' | 'memcached' | 'saudacao' | 'rdp';
 
@@ -21,38 +22,65 @@ export interface OpcoesSonda {
 }
 
 const SEM_RESPOSTA: ResultadoSonda = { estado: 'sem-resposta', detalhe: 'A porta aceitou a conexão, mas o serviço não respondeu.' };
-const MAX_NOMES = 15;
+/** Respostas que não dependem do nome usado no TLS. */
+const SO_DIRETO: Protocolo[] = ['saudacao', 'rdp'];
 
-/** Verifica se o serviço responde. Somente leitura: nunca envia usuário, senha ou dados. */
-export async function sondar(protocolo: Protocolo, op: OpcoesSonda): Promise<ResultadoSonda> {
+/**
+ * Verifica se o serviço responde e devolve uma entrada por serviço encontrado. Somente leitura: nunca envia
+ * usuário, senha ou dados. Proxies como o Traefik escolhem o destino pelo nome no TLS, então testa todos os nomes.
+ */
+export async function sondar(protocolo: Protocolo, op: OpcoesSonda): Promise<ResultadoSonda[]> {
   const conversar = CONVERSAS[protocolo];
   const direto = await comConexao(op, (s) => conversar(s, op));
-  if (direto && direto.estado !== 'sem-resposta') return direto;
-  if (protocolo === 'postgres' || protocolo === 'saudacao' || protocolo === 'rdp') return direto ?? SEM_RESPOSTA;
-  // Proxies como o Traefik escolhem o destino pelo nome no TLS.
-  for (const nome of op.nomes.slice(0, MAX_NOMES)) {
-    const r = await comTls(op, nome, (s) => conversar(s, op));
-    if (r && r.estado !== 'sem-resposta') return { ...r, via: nome };
-  }
-  return direto ?? SEM_RESPOSTA;
+  if (direto && direto.estado !== 'sem-resposta') return [direto];
+  if (SO_DIRETO.includes(protocolo) || !op.nomes.length) return [];
+  const postgres = protocolo === 'postgres';
+  if (!postgres && !(await falaTls(op))) return [];
+  const r = await emParalelo(op.nomes, 5, async (nome) => {
+    const x = postgres ? await comConexao(op, (s) => conversar(s, op, nome)) : await comTls(op, nome, (s) => conversar(s, op));
+    return x && { ...x, via: nome };
+  });
+  return r.filter((x) => x !== null && x.estado !== 'sem-resposta') as ResultadoSonda[];
 }
+
+/** false quando a porta claramente não usa TLS, para não repetir o teste com cada nome. */
+export async function falaTls(op: OpcoesSonda): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.connect({ host: op.ip, port: op.porta });
+    const fim = (v: boolean) => { clearTimeout(t); op.sinal?.removeEventListener('abort', parar); s.destroy(); resolve(v); };
+    const parar = () => fim(false);
+    const t = setTimeout(parar, tempo(op));
+    op.sinal?.addEventListener('abort', parar, { once: true });
+    s.on('error', parar).on('close', parar);
+    const c = tls.connect({ socket: s, rejectUnauthorized: false, ...(op.nomes[0] && { servername: op.nomes[0] }) });
+    c.on('secureConnect', () => fim(true));
+    // Alerta de TLS é resposta de quem fala TLS e recusou o nome; os demais erros, não.
+    c.on('error', (e: NodeJS.ErrnoException) => fim(/ALERT/i.test(e.code ?? '')));
+  });
+}
+
+export interface HttpDetectado { esquema: 'http' | 'https'; status: number }
 
 /**
  * Descobre se a porta fala HTTP. Testa com e sem TLS, porque proxies como o Traefik aceitam TLS em qualquer
- * porta e respondem 404, enquanto o serviço real está em HTTP. Já um servidor HTTPS responde 400 a HTTP puro.
+ * porta e respondem 404, enquanto o serviço real está em HTTP. `preferir` decide nas portas 443 e 80.
  */
-export async function detectarHttp(op: OpcoesSonda): Promise<{ esquema: 'http' | 'https'; status: number } | null> {
+export async function detectarHttp(op: OpcoesSonda & { preferir?: 'http' | 'https' }): Promise<HttpDetectado | null> {
   const host = op.nomes[0] ?? op.ip;
   const pedido = `GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\nUser-Agent: scan-cli\r\n\r\n`;
   const status = async (s: Socket) => Number(/^HTTP\/\d(?:\.\d)? (\d{3})/.exec((await trocar(s, pedido, (b) => b.length >= 13, op)).toString('latin1'))?.[1] ?? 0);
   const comTlsStatus = (await comTls(op, isIP(host) ? undefined : host, status)) ?? 0;
-  if (comTlsStatus && comTlsStatus < 400) return { esquema: 'https', status: comTlsStatus };
+  const seguro: HttpDetectado | null = comTlsStatus ? { esquema: 'https', status: comTlsStatus } : null;
+  if (seguro && (op.preferir === 'https' || (op.preferir !== 'http' && comTlsStatus !== 404))) return seguro;
   const semTls = (await comConexao(op, status)) ?? 0;
-  if (semTls && (!comTlsStatus || semTls !== 400)) return { esquema: 'http', status: semTls };
-  return comTlsStatus ? { esquema: 'https', status: comTlsStatus } : null;
+  const puro: HttpDetectado | null = semTls ? { esquema: 'http', status: semTls } : null;
+  if (!seguro || !puro) return seguro ?? puro;
+  // 400 é a resposta comum de um servidor HTTPS a HTTP puro.
+  if (semTls === 400) return seguro;
+  return op.preferir === 'http' || semTls !== 404 ? puro : seguro;
 }
 
-type Conversa = (s: Socket, op: OpcoesSonda) => Promise<ResultadoSonda>;
+type Conversa = (s: Socket, op: OpcoesSonda, nome?: string) => Promise<ResultadoSonda>;
 
 const CONVERSAS: Record<Protocolo, Conversa> = {
   async redis(s, op) {
@@ -62,22 +90,12 @@ const CONVERSAS: Record<Protocolo, Conversa> = {
     return SEM_RESPOSTA;
   },
 
-  async postgres(s, op) {
-    const r = (await trocar(s, Buffer.from([0, 0, 0, 8, 4, 210, 22, 47]), (b) => b.length >= 1, op)).toString('latin1');
+  async postgres(s, op, nome) {
+    const r = (await trocar(s, PEDIDO_TLS_PG, (b) => b.length >= 1, op)).toString('latin1');
     if (r === 'N') return erroPostgres(await trocar(s, VERSAO_INVALIDA, (b) => b.length >= 9, op), 'sem TLS');
     if (r !== 'S') return SEM_RESPOSTA;
     // Um proxy pode responder "S" sozinho. Só conta se o banco responder depois do TLS.
-    const primeiro = await subirTls(s, op.nomes[0], op, async (t) => erroPostgres(await trocar(t, VERSAO_INVALIDA, (b) => b.length >= 9, op), 'com TLS'));
-    if (primeiro && primeiro.estado !== 'sem-resposta') return primeiro;
-    for (const nome of op.nomes.slice(1, MAX_NOMES)) {
-      const x = await comConexao(op, async (novo) => {
-        const y = await trocar(novo, Buffer.from([0, 0, 0, 8, 4, 210, 22, 47]), (b) => b.length >= 1, op);
-        if (y.toString('latin1') !== 'S') return SEM_RESPOSTA;
-        return subirTls(novo, nome, op, async (t) => erroPostgres(await trocar(t, VERSAO_INVALIDA, (b) => b.length >= 9, op), 'com TLS'));
-      });
-      if (x && x.estado !== 'sem-resposta') return { ...x, via: nome };
-    }
-    return SEM_RESPOSTA;
+    return (await subirTls(s, nome, op, async (t) => erroPostgres(await trocar(t, VERSAO_INVALIDA, (b) => b.length >= 9, op), 'com TLS'))) ?? SEM_RESPOSTA;
   },
 
   async mongodb(s, op) {
@@ -126,6 +144,7 @@ const CONVERSAS: Record<Protocolo, Conversa> = {
   },
 };
 
+const PEDIDO_TLS_PG = Buffer.from([0, 0, 0, 8, 4, 210, 22, 47]);
 /** Início de sessão com versão 9.0, que não existe: o Postgres responde com erro antes de pedir usuário. */
 const VERSAO_INVALIDA = Buffer.from([0, 0, 0, 9, 0, 9, 0, 0, 0]);
 

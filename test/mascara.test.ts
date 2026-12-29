@@ -49,3 +49,25 @@ describe('acharSegredos', () => {
     expect(acharSegredos('postgres://user:password@localhost/db "sk_live_xxxxxxxxxxxxxxxxxxxxxxxx"')).toEqual([]);
   });
 });
+
+describe('chave privada', () => {
+  it('não acusa biblioteca que só cita o cabeçalho', () => {
+    expect(acharSegredos('var a="-----BEGIN RSA PRIVATE KEY-----\\n"+b+"-----END RSA PRIVATE KEY-----"; if(x.indexOf("-----BEGIN PRIVATE KEY-----")===0){}')).toEqual([]);
+  });
+  it('acusa chave de verdade, inclusive com quebras escapadas', () => {
+    const corpo = 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7'.repeat(4);
+    for (const quebra of ['\n', '\\n']) expect(acharSegredos(`-----BEGIN PRIVATE KEY-----${quebra}${corpo}${quebra}-----END PRIVATE KEY-----`)).toMatchObject([{ tipo: 'Chave privada' }]);
+  });
+});
+
+describe('textos hostis não travam', () => {
+  it.each([
+    ['JWT', '-eyJ'.repeat(250_000)], ['palavra longa', 'a'.repeat(1_000_000)], ['linhas vazias', '\n'.repeat(1_000_000)],
+    ['chaves repetidas', '-sk-ant-'.repeat(120_000)], ['endereços', 'postgres://a:'.repeat(80_000)], ['cookies', 'cookie: '.repeat(120_000)], ['atribuições', 'A'.repeat(500_000) + ' ='],
+  ])('%s', (_n, texto) => {
+    const t = Date.now();
+    acharSegredos(texto);
+    mascararTexto(texto);
+    expect(Date.now() - t).toBeLessThan(1500);
+  });
+});

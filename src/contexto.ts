@@ -13,6 +13,8 @@ export interface Perfil {
   openapi?: { caminho: string; doc?: Record<string, any> };
   graphql?: { caminho: string; introspeccao: boolean };
   redirecionaPara?: string;
+  /** Motivo, quando a busca por documentação ou GraphQL não terminou. */
+  buscaIncompleta?: string;
 }
 
 /** O que uma verificação HTTP recebe. Nenhum módulo abre conexão fora daqui, exceto a leitura do certificado. */
@@ -34,6 +36,10 @@ export interface Contexto {
   /** Autoridade certificadora extra e porta HTTP trocada: só para testes. */
   ca?: string;
   porta80?: number;
+  /** false quando a varredura de portas provou que não há HTTP na porta 80. */
+  temPorta80?: boolean;
+  /** Hosts que apontam para o mesmo IP, em verificação feita por IP. */
+  nomes?: string[];
 }
 
 export interface ContextoHost {
