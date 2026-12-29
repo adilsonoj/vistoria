@@ -1,0 +1,101 @@
+import { describe, expect, it, vi } from 'vitest';
+import { codigoSaida } from '../src/codigo.js';
+import { lerEntrada } from '../src/entrada.js';
+import type { RodarNmap } from '../src/portas.js';
+import { varrer, type Opcoes } from '../src/varrer.js';
+import type { Dns } from '../src/rede/dns.js';
+import { dnsFalso, paginas, servidor, servidorTcp } from './ajuda.js';
+
+const nmapCom = (portas: number[]): RodarNmap => async (a) => ({
+  codigo: 0, erro: '', fim: 'normal',
+  saida: a.includes('ssl-enum-ciphers') ? '' : `<nmaprun>${portas.map((p) => `<port protocol="tcp" portid="${p}"><state state="open"/></port>`).join('')}<finished exit="success"/></nmaprun>`,
+});
+const semNmap: RodarNmap = async () => ({ codigo: null, saida: '', erro: '', fim: 'ausente' });
+const H = 'api.exemplo.com.br';
+
+async function rodar(p: Partial<Opcoes> & { dns: Dns; url?: string }) {
+  return varrer(lerEntrada(p.url ?? H), {
+    rapido: true, autorizados: ['exemplo.com.br'], certificados: async () => [], subfinder: async () => null, nmap: nmapCom([]),
+    nuclei: false, intervaloMs: 0, tempoSondaMs: 300, ...p,
+  });
+}
+const lab = (http: number, portas: number[] = [http]) => ({ permitirPrivado: true, somentePortas: portas, portaHttps: 1, portaHttp: http });
+const local = (h = H) => dnsFalso({ a: { [h]: ['127.0.0.1'] } });
+
+describe('varrer', () => {
+  it('varre um host do começo ao fim', async () => {
+    const http = await servidor(paginas({ '/': '<html><body>oi</body></html>', '/.env': 'DB_PASSWORD=super-secreta-123' }));
+    const redis = await servidorTcp((s) => s.on('data', (d) => { if (String(d).startsWith('PING')) s.write('+PONG\r\n'); else s.destroy(); }));
+    const r = await rodar({ dns: local(), nmap: nmapCom([http, redis]), lab: lab(http, [http, redis]) });
+    expect(r.completo).toBe(true);
+    expect(r.hosts).toMatchObject([{ host: H, tipo: 'web', nota: { letra: 'F' } }]);
+    expect(r.achados.map((a) => a.regra)).toEqual(expect.arrayContaining(['servico-sem-autenticacao', 'env-exposto', 'http-sem-redirecionamento', 'spf-ausente']));
+    expect(JSON.stringify(r)).not.toContain('super-secreta');
+  });
+
+  it('borda, terceiro e privado nunca chegam ao nmap', async () => {
+    const nmap = vi.fn(semNmap);
+    const r = await rodar({
+      url: 'exemplo.com.br', nmap,
+      certificados: async () => ['cdn', 'ajuda', 'interno'].map((n) => `${n}.exemplo.com.br`),
+      dns: dnsFalso({
+        a: { 'cdn.exemplo.com.br': ['104.16.0.1'], 'ajuda.exemplo.com.br': ['8.8.4.4'], 'interno.exemplo.com.br': ['10.0.0.1'] },
+        cname: { 'ajuda.exemplo.com.br': ['x.helpdesk.com'] },
+      }),
+      lab: { ...lab(1, []), permitirPrivado: false, semHttp: true },
+    });
+    expect(nmap.mock.calls.filter(([a]) => a.includes('-sT'))).toEqual([]);
+    expect(r.hosts.map((h) => h.ips[0]?.tipo)).toEqual([undefined, 'terceiro', 'borda', 'privado']);
+  });
+
+  it('sem nmap, a nota é inconclusiva', async () => {
+    const http = await servidor(paginas({ '/': '<html></html>' }));
+    const r = await rodar({ dns: local(), nmap: semNmap, lab: lab(http) });
+    expect(r.hosts[0]!.nota).toMatchObject({ inconclusiva: true, letra: null });
+    expect(r.execucoes.find((e) => e.regra === 'varredura-portas')).toMatchObject({ status: 'nao_executado' });
+    expect(r.execucoes.find((e) => e.regra === 'banco-exposto')!.status).not.toBe('passou');
+  });
+
+  it('interrupção devolve resultado parcial, sem nada aprovado por engano', async () => {
+    const ac = new AbortController();
+    const http = await servidor(() => ac.abort());
+    const r = await rodar({ dns: local(), nmap: nmapCom([http]), lab: lab(http), sinal: ac.signal });
+    expect(r.completo).toBe(false);
+    expect(r.nota.inconclusiva).toBe(true);
+    expect(r.execucoes.filter((e) => e.categoria === 'vazamentos').every((e) => e.status === 'inconclusivo')).toBe(true);
+  });
+
+  it('falha de DNS do host é inconclusiva, não "sem serviço"', async () => {
+    const r = await rodar({ dns: dnsFalso({ a: { [H]: new Error('SERVFAIL') } }) });
+    expect(r.hosts[0]!.nota.inconclusiva).toBe(true);
+    expect(r.execucoes.some((e) => e.motivo?.includes('SERVFAIL'))).toBe(true);
+  });
+
+  it('achado de um IP vale para todos os hosts dele', async () => {
+    const redis = await servidorTcp((s) => s.on('data', (d) => { if (String(d).startsWith('PING')) s.write('+PONG\r\n'); else s.destroy(); }));
+    const http = await servidor(paginas({ '/': '<html></html>' }));
+    const r = await rodar({
+      url: 'exemplo.com.br', certificados: async () => ['a.exemplo.com.br', 'b.exemplo.com.br'], nmap: nmapCom([redis]), lab: lab(http, [redis]),
+      dns: dnsFalso({ a: { 'a.exemplo.com.br': ['127.0.0.1'], 'b.exemplo.com.br': ['127.0.0.1'] } }),
+    });
+    expect(r.achados.filter((a) => a.regra === 'servico-sem-autenticacao')).toHaveLength(1);
+    expect(r.hosts.filter((h) => h.nota.letra === 'F').map((h) => h.host)).toEqual(['a.exemplo.com.br', 'b.exemplo.com.br']);
+  });
+
+  it('grava parcial ao fim de cada host', async () => {
+    const http = await servidor(paginas({ '/': '<html></html>' }));
+    const parcial = vi.fn();
+    await rodar({ dns: local(), lab: lab(http), aoParcial: parcial });
+    expect(parcial).toHaveBeenCalled();
+    expect(parcial.mock.calls[0]![0].completo).toBe(false);
+  });
+});
+
+describe('codigoSaida', () => {
+  const r = (gravidade: string, confianca = 'alta', inconclusiva = false, completo = true) =>
+    ({ completo, achados: [{ gravidade, confianca }], nota: { inconclusiva, hostsInconclusivos: 0 } }) as unknown as Parameters<typeof codigoSaida>[0];
+  it.each([
+    [r('alto'), undefined, 0], [r('alto'), 'alto', 1], [r('critico'), 'alto', 1], [r('medio'), 'alto', 0],
+    [r('alto', 'baixa'), 'alto', 0], [r('baixo', 'alta', true), 'alto', 4], [r('baixo', 'alta', false, false), 'alto', 4], [r('alto', 'alta', true), 'alto', 1],
+  ] as const)('caso %#', (res, nivel, codigo) => expect(codigoSaida(res, nivel)).toBe(codigo));
+});

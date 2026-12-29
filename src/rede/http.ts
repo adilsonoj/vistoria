@@ -43,7 +43,7 @@ interface EstadoHost { proxima: number; ativas: number; fila: (() => void)[]; bl
 
 /** Único caminho para HTTP: fixa o IP validado, limita o ritmo e para quando é bloqueado. */
 export class ClienteHttp {
-  private readonly hosts = new Map<string, EstadoHost>();
+  private hosts = new Map<string, EstadoHost>();
 
   constructor(private readonly op: OpcoesCliente) {}
 
@@ -55,6 +55,13 @@ export class ClienteHttp {
       if (!op.seguir || !destino || i >= MAX_REDIRECIONAMENTOS || !this.op.autorizado(destino.hostname)) return r;
       atual = destino;
     }
+  }
+
+  /** Mesmo cliente e mesmos limites, com um host preso a outro IP dele. */
+  fixadoEm(host: string, ip: string): ClienteHttp {
+    const c = new ClienteHttp({ ...this.op, resolver: async (h) => (h === host ? ip : this.op.resolver(h)) });
+    c.hosts = this.hosts;
+    return c;
   }
 
   private async umPedido(url: URL, op: OpcoesPedido): Promise<Resposta> {
