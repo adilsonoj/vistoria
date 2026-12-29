@@ -16,6 +16,7 @@ const SENSIVEIS: Record<number, Protocolo | 'http' | 'aberta'> = {
   6380: 'redis', 7700: 'http', 8123: 'http', 9092: 'aberta', 9200: 'http', 10250: 'http', 11211: 'memcached', 15672: 'http',
   27017: 'mongodb', 27018: 'mongodb', 27019: 'mongodb',
 };
+const PORTAS_WEB = [80, 443];
 const PORTAS_EXTRAS = [3000, 3001, 4000, 5000, 5601, 5678, 8000, 8080, 8081, 8443, 8888, 9000, 9001, 9090, 9100, 9443];
 const PARECE_BANCO = /redis|mongo|postgres|sql|(^|[.-])(db|pg|cache|mq|rabbit)/;
 const TODOS: Protocolo[] = ['redis', 'postgres', 'mongodb', 'mysql', 'amqp', 'memcached'];
@@ -110,8 +111,10 @@ export async function verificarServicos(
     const alvo = { ip: p.ip, porta };
     const conhecido = SENSIVEIS[porta];
     if (!conhecido || conhecido === 'http') {
-      const esquema = await detectarHttp(op);
-      if (esquema) { http.push({ porta, esquema }); return; }
+      const r = await detectarHttp(op);
+      if (r) http.push({ porta, esquema: r.esquema });
+      // Um 404 pode ser só o proxy respondendo por uma porta que também publica um banco.
+      if (r && (conhecido || r.status !== 404 || PORTAS_WEB.includes(porta))) return;
     }
     if (porta === 22 || porta === 25 || porta === 465 || porta === 587 || porta === 53) return;
     if (!conhecido && ++desconhecidas > MAX_DESCONHECIDAS) { ignoradas++; return; }

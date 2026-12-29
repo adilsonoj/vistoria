@@ -225,8 +225,8 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
   async function portaPrincipal(h: EstadoHost, ip: string): Promise<PortaHttp | null> {
     const candidatas = [...(h.host === entrada.host && entrada.porta ? [entrada.porta] : []), ...principais()];
     for (const porta of candidatas) {
-      const esquema = await detectarHttp({ ip, porta, nomes: [h.host], sinal, ...(op.tempoSondaMs && { tempoMs: op.tempoSondaMs }) });
-      if (esquema) return { porta, esquema };
+      const r = await detectarHttp({ ip, porta, nomes: [h.host], sinal, ...(op.tempoSondaMs && { tempoMs: op.tempoSondaMs }) });
+      if (r) return { porta, esquema: r.esquema };
     }
     return null;
   }

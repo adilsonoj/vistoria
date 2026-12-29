@@ -37,13 +37,19 @@ export async function sondar(protocolo: Protocolo, op: OpcoesSonda): Promise<Res
   return direto ?? SEM_RESPOSTA;
 }
 
-/** Descobre se a porta fala HTTP. TLS vem primeiro, pois portas HTTPS também respondem a HTTP puro com erro. */
-export async function detectarHttp(op: OpcoesSonda): Promise<'http' | 'https' | null> {
+/**
+ * Descobre se a porta fala HTTP. Testa com e sem TLS, porque proxies como o Traefik aceitam TLS em qualquer
+ * porta e respondem 404, enquanto o serviço real está em HTTP. Já um servidor HTTPS responde 400 a HTTP puro.
+ */
+export async function detectarHttp(op: OpcoesSonda): Promise<{ esquema: 'http' | 'https'; status: number } | null> {
   const host = op.nomes[0] ?? op.ip;
   const pedido = `GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\nUser-Agent: scan-cli\r\n\r\n`;
-  const ehHttp = async (s: Socket) => /^HTTP\/\d/.test((await trocar(s, pedido, (b) => b.length >= 8, op)).toString('latin1'));
-  if (await comTls(op, isIP(host) ? undefined : host, ehHttp)) return 'https';
-  return (await comConexao(op, ehHttp)) ? 'http' : null;
+  const status = async (s: Socket) => Number(/^HTTP\/\d(?:\.\d)? (\d{3})/.exec((await trocar(s, pedido, (b) => b.length >= 13, op)).toString('latin1'))?.[1] ?? 0);
+  const comTlsStatus = (await comTls(op, isIP(host) ? undefined : host, status)) ?? 0;
+  if (comTlsStatus && comTlsStatus < 400) return { esquema: 'https', status: comTlsStatus };
+  const semTls = (await comConexao(op, status)) ?? 0;
+  if (semTls && (!comTlsStatus || semTls !== 400)) return { esquema: 'http', status: semTls };
+  return comTlsStatus ? { esquema: 'https', status: comTlsStatus } : null;
 }
 
 type Conversa = (s: Socket, op: OpcoesSonda) => Promise<ResultadoSonda>;

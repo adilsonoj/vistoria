@@ -1,0 +1,40 @@
+# Alvos do laboratório. Tudo publicado só em 127.0.0.1. Nunca suba isto em um servidor.
+name: scan-lab
+services:
+  redis-aberto:
+    image: redis:7-alpine
+    command: redis-server --protected-mode no --save ""
+    ports: ["127.0.0.1:16379:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 1s, retries: 30 }
+  redis-senha:
+    image: redis:7-alpine
+    command: redis-server --requirepass senha-do-lab --save ""
+    ports: ["127.0.0.1:16380:6379"]
+    healthcheck: { test: ["CMD", "redis-cli", "-a", "senha-do-lab", "ping"], interval: 1s, retries: 30 }
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_PASSWORD: senha-do-lab }
+    ports: ["127.0.0.1:15432:5432"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"], interval: 1s, retries: 60 }
+  mongo-aberto:
+    image: mongo:latest
+    ports: ["127.0.0.1:17017:27017"]
+    healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand('ping').ok"], interval: 2s, timeout: 10s, retries: 40 }
+  mongo-senha:
+    image: mongo:latest
+    environment: { MONGO_INITDB_ROOT_USERNAME: lab, MONGO_INITDB_ROOT_PASSWORD: senha-do-lab }
+    ports: ["127.0.0.1:17018:27017"]
+    healthcheck: { test: ["CMD", "mongosh", "--quiet", "-u", "lab", "-p", "senha-do-lab", "--eval", "db.runCommand('ping').ok"], interval: 2s, timeout: 10s, retries: 40 }
+  traefik:
+    image: traefik:v3.6.9
+    command: ["--api.insecure=true", "--providers.file.filename=/etc/traefik/dinamico.yml", "--entrypoints.traefik.address=:8080",
+      "--entrypoints.pgliberado.address=:5432", "--entrypoints.pgbloqueado.address=:5433", "--ping=true"]
+    ports: ["127.0.0.1:18090:8080", "127.0.0.1:15433:5432", "127.0.0.1:15434:5433"]
+    volumes: ["./traefik.yml:/etc/traefik/dinamico.yml:ro", "./certs:/certs:ro"]
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: ["CMD", "traefik", "healthcheck", "--ping"], interval: 1s, retries: 30 }
+  nginx:
+    image: nginx:1.29-alpine
+    ports: ["127.0.0.1:18081:8081", "127.0.0.1:18082:8082", "127.0.0.1:18443:8443", "127.0.0.1:18444:8444", "127.0.0.1:18445:8445", "127.0.0.1:18088:8088"]
+    volumes: ["./nginx.conf:/etc/nginx/nginx.conf:ro", "./vulneravel:/srv/vulneravel:ro", "./spa:/srv/spa:ro", "./limpo:/srv/limpo:ro", "./certs:/certs:ro"]
+    healthcheck: { test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8082/"], interval: 1s, retries: 30 }

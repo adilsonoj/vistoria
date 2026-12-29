@@ -1,4 +1,4 @@
-import type { Socket } from 'node:net';
+import { connect, type Socket } from 'node:net';
 import { TLSSocket } from 'node:tls';
 import { describe, expect, it } from 'vitest';
 import { detectarHttp, mensagemMongo, sondar } from '../src/rede/sondas.js';
@@ -85,8 +85,23 @@ describe('detectarHttp', () => {
     const h = await servidor(paginas({ '/': 'oi' }));
     const s = await servidorTls((t) => t.once('data', () => t.end('HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n')));
     const o = await servidorTcp(roteiro('+PONG\r\n'));
-    expect(await detectarHttp({ ...op, porta: h })).toBe('http');
-    expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: s })).toBe('https');
+    expect(await detectarHttp({ ...op, porta: h })).toEqual({ esquema: 'http', status: 200 });
+    expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: s })).toEqual({ esquema: 'https', status: 200 });
     expect(await detectarHttp({ ...op, porta: o })).toBeNull();
   });
+  // O Traefik aceita TLS em qualquer porta e responde 404 quando não há rota.
+  const duplo = async (tlsStatus: number, httpStatus: number) => {
+    const resposta = (st: number) => `HTTP/1.1 ${st} X\r\ncontent-length: 0\r\n\r\n`;
+    const interno = await servidorTls((t) => t.once('data', () => t.end(resposta(tlsStatus))));
+    return servidorTcp((s) => s.once('data', (d: Buffer) => {
+      if (d[0] !== 0x16) { s.end(resposta(httpStatus)); return; }
+      const destino = connect(interno, '127.0.0.1').on('error', () => s.destroy());
+      destino.write(d);
+      s.pipe(destino).pipe(s);
+    }));
+  };
+  it.each([[404, 301, 'http'], [404, 404, 'http'], [404, 400, 'https'], [200, 301, 'https'], [200, 200, 'https']])(
+    'com TLS %i e HTTP %i na mesma porta, escolhe %s', async (a, b, esquema) => {
+      expect(await detectarHttp({ ...op, nomes: ['a.lab.test'], porta: await duplo(a, b) })).toMatchObject({ esquema });
+    });
 });

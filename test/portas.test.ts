@@ -62,6 +62,15 @@ describe('verificarServicos', () => {
     expect(http).toEqual([{ porta: web, esquema: 'http' }]);
     expect(col.achados).toMatchObject([{ regra: 'servico-sem-autenticacao', gravidade: 'critico', titulo: 'Redis aceita comandos sem senha', alvo: { ip: '127.0.0.1', porta: redis } }]);
   });
+  it('proxy que responde 404 em HTTP não esconde o banco publicado na mesma porta', async () => {
+    const porta = await servidorTcp((s) => s.once('data', (d) => {
+      if (String(d).startsWith('PING')) s.write('+PONG\r\n');
+      else s.end('HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n');
+    }));
+    const { col, http } = await rodar([porta]);
+    expect(http).toHaveLength(1);
+    expect(col.achados).toMatchObject([{ regra: 'servico-sem-autenticacao' }]);
+  });
   it('sem serviço exposto, registra que passou', async () => {
     const { col } = await rodar([]);
     expect(col.execucoes).toMatchObject([{ regra: 'banco-exposto', status: 'passou' }]);

@@ -1,0 +1,11 @@
+# Mesmo Postgres por duas portas: uma liberada e outra com allowlist que nega o scanner.
+tcp:
+  routers:
+    liberado: { entryPoints: [pgliberado], rule: "HostSNI(`db.lab.test`)", service: pg, tls: {} }
+    bloqueado: { entryPoints: [pgbloqueado], rule: "HostSNI(`db.lab.test`)", service: pg, tls: {}, middlewares: [so-interno] }
+  middlewares:
+    so-interno: { ipAllowList: { sourceRange: ["192.0.2.1/32"] } }
+  services:
+    pg: { loadBalancer: { servers: [{ address: "postgres:5432" }] } }
+tls:
+  certificates: [{ certFile: /certs/limpo.crt, keyFile: /certs/limpo.key }]
