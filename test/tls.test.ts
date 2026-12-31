@@ -1,16 +1,17 @@
+import type { TlsOptions } from 'node:tls';
 import { describe, expect, it } from 'vitest';
 import { executarVerificacao } from '../src/coletor.js';
 import type { Contexto } from '../src/contexto.js';
 import { lerCifras, tlsHttps } from '../src/verificacoes/tls.js';
-import { certificado, cliente, paginas, servidor, servidorTcp, servidorTls } from './ajuda.js';
+import { ANTIGO, certificado, cliente, paginas, servidor, servidorTcp, servidorTls } from './ajuda.js';
 
 const xml = (t: Record<string, string[]>) => `<nmaprun><script id="ssl-enum-ciphers">${Object.entries(t).map(([v, cs]) =>
   `<table key="${v}"><table key="ciphers">${cs.map((c) => `<table><elem key="name">${c}</elem></table>`).join('')}</table></table>`).join('')}</script><finished exit="success"/></nmaprun>`;
 const nmap = (saida: string) => async () => ({ codigo: 0, saida, erro: '', fim: 'normal' as const });
 
-async function rodar(p: { hsts?: boolean; ca?: string; host?: string; cifras?: string; porta80?: number; resposta?: [number, string]; nomes?: string[] }) {
+async function rodar(p: { hsts?: boolean | string; op?: TlsOptions; ca?: string; host?: string; cifras?: string; porta80?: number; resposta?: [number, string]; nomes?: string[] }) {
   const [status, corpo] = p.resposta ?? [200, ''];
-  const porta = await servidorTls((s) => s.once('data', () => s.end(`HTTP/1.1 ${status} X\r\ncontent-length: ${corpo.length}\r\n${p.hsts ? 'strict-transport-security: max-age=31536000\r\n' : ''}\r\n${corpo}`)));
+  const porta = await servidorTls((s) => s.once('data', () => s.end(`HTTP/1.1 ${status} X\r\ncontent-length: ${corpo.length}\r\n${p.hsts ? `strict-transport-security: ${p.hsts === true ? 'max-age=31536000' : p.hsts}\r\n` : ''}\r\n${corpo}`)), p.op);
   const host = p.host ?? 'a.lab.test';
   const http = cliente({ tempoMs: 500 });
   const base = `https://${host}:${porta}`;
@@ -31,6 +32,16 @@ describe('tls', () => {
   });
   it('acusa autoassinado e HSTS ausente', async () => {
     expect((await rodar({})).regras).toEqual(['certificado-invalido', 'hsts-ausente']);
+  });
+  it.each([['max-age=1', 'baixo'], ['max-age=15551999', 'baixo'], ['max-age=0', 'medio'], ['max-age=15552000', undefined], ['max-age="31536000"; includeSubDomains', undefined]])(
+    'HSTS com %s', async (hsts, gravidade) => {
+      const { c } = await rodar({ hsts, ca: certificado().cert });
+      expect(c.achados.find((a) => a.regra === 'hsts-ausente')?.gravidade).toBe(gravidade);
+    });
+  it.each(['TLSv1', 'TLSv1.1'] as const)('lê o certificado e o HSTS de servidor que só aceita %s', async (v) => {
+    const { regras, c } = await rodar({ hsts: true, ca: certificado().cert, op: ANTIGO(v), cifras: xml({ [v === 'TLSv1' ? 'TLSv1.0' : v]: ['TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA'] }) });
+    expect(regras).toEqual(['tls-antigo']);
+    expect(c.execucoes.filter((e) => e.status === 'inconclusivo')).toEqual([]);
   });
   it('acusa nome errado', async () => {
     const { c } = await rodar({ hsts: true, ca: certificado().cert, host: 'a.b.lab.test' });

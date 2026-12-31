@@ -263,7 +263,8 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
     const ctx: Contexto = {
       dominio, host: h.host, ip, porta, esquema, base, alvo, http: cliente, dns: op.dns, nmap: op.nmap, cnames: h.cnames, perfil, sinal,
       ...(op.lab?.ca && { ca: op.lab.ca }), ...(op.lab?.portaHttp && { porta80: op.lab.portaHttp }),
-      ...(etapa1Ok && { temPorta80: portasPorIp.get(ip)!.includes(principais()[1]!) }), ...(!alvo.host && { nomes: nomesDe(ip) }),
+      ...(etapa1Ok && { temPorta80: portasPorIp.get(ip)!.includes(principais()[1]!), temPorta443: portasPorIp.get(ip)!.includes(principais()[0]!) }),
+      ...(!alvo.host && { nomes: nomesDe(ip) }),
     };
     const doAlvo = new Coletor(alvo);
     // 403 na raiz e em caminho inexistente é bloqueio, não ausência de falhas.

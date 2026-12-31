@@ -38,6 +38,8 @@ export interface Contexto {
   porta80?: number;
   /** false quando a varredura de portas provou que não há HTTP na porta 80. */
   temPorta80?: boolean;
+  /** false quando a varredura de portas provou que a porta 443 está fechada. */
+  temPorta443?: boolean;
   /** Hosts que apontam para o mesmo IP, em verificação feita por IP. */
   nomes?: string[];
 }

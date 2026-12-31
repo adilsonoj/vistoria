@@ -4,6 +4,7 @@ import { isIPv6, type LookupFunction } from 'node:net';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { brotliDecompressSync, constants, gunzipSync, inflateSync } from 'node:zlib';
 import { VERSAO } from '../versao.js';
+import { TLS_PERMISSIVO } from './tls.js';
 
 export class ErroBloqueio extends Error {}
 
@@ -119,7 +120,7 @@ export class ClienteHttp {
       };
       const req = url.protocol === 'https:'
         // O certificado é avaliado à parte; aqui interessa o conteúdo, mesmo com certificado inválido.
-        ? https.request(url, { ...comum, rejectUnauthorized: false, servername: url.hostname })
+        ? https.request(url, { ...comum, ...TLS_PERMISSIVO, servername: url.hostname })
         : http.request(url, comum);
 
       const terminar = (acao: () => void) => {

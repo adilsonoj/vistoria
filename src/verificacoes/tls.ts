@@ -4,8 +4,11 @@ import type { Contexto } from '../contexto.js';
 import { ehSemRota } from '../classificar.js';
 import { mensagemDe } from '../erros.js';
 import { destinoDe, type Resposta } from '../rede/http.js';
+import { TLS_PERMISSIVO } from '../rede/tls.js';
 
 const DIAS_ALERTA = 21;
+/** 180 dias. Com prazo curto, a proteção some entre uma visita e outra. */
+const HSTS_MINIMO = 15_552_000;
 const CIFRA_FRACA = /RC4|3DES|_DES_|NULL|EXPORT|_anon_|_MD5$|IDEA|_SEED_/;
 
 const MOTIVOS: Record<string, string> = {
@@ -29,7 +32,18 @@ export const tlsHttps: Verificacao<Contexto> = {
       const paraHttps = raiz.url.startsWith('https:') || destinoDe(raiz, raiz.url)?.protocol === 'https:';
       if (ehSemRota(raiz)) col.naoAplicavel('http-sem-redirecionamento', 'A porta não entrega conteúdo.');
       else if (paraHttps) col.passou('http-sem-redirecionamento');
-      else col.falhou('http-sem-redirecionamento', { evidencia: `${ctx.base}/ respondeu ${raiz.status} sem usar HTTPS.` });
+      else {
+        // A porta 80 só é a principal quando a 443 não respondeu a HTTPS.
+        const semHttps = ctx.alvo.host !== undefined && ctx.porta === (ctx.porta80 ?? 80) && (raiz.status < 400 || raiz.status === 401);
+        col.falhou('http-sem-redirecionamento', {
+          ...(semHttps && {
+            gravidade: 'alto', confianca: ctx.temPorta443 === false ? 'alta' : 'media', titulo: 'Site sem HTTPS',
+            impacto: 'Tudo o que passa por ele, inclusive senhas, pode ser lido e alterado no caminho.',
+            correcao: 'Ative HTTPS com um certificado válido e redirecione todo o tráfego HTTP para ele.',
+          }),
+          evidencia: `${ctx.base}/ respondeu ${raiz.status} sem usar HTTPS.${semHttps ? ' A porta 443 não respondeu com HTTPS.' : ''}`,
+        });
+      }
       return;
     }
 
@@ -48,7 +62,13 @@ export const tlsHttps: Verificacao<Contexto> = {
     // Quem redireciona para outro host ainda precisa de HSTS; por isso usa a resposta do próprio host.
     const propria = await ctx.http.pedir(`${ctx.base}/`);
     const maxAge = Number(/max-age\s*=\s*"?(\d+)/i.exec(String(propria.headers['strict-transport-security'] ?? ''))?.[1] ?? 0);
-    if (maxAge > 0) col.passou('hsts-ausente');
+    if (maxAge >= HSTS_MINIMO) col.passou('hsts-ausente');
+    else if (maxAge > 0) {
+      col.falhou('hsts-ausente', {
+        gravidade: 'baixo', titulo: 'HSTS com prazo curto', impacto: 'A proteção vence logo, e o próximo acesso pode ser desviado para uma versão sem criptografia.',
+        evidencia: `O prazo é de ${maxAge} segundo(s). O mínimo recomendado é ${HSTS_MINIMO} (180 dias).`,
+      });
+    }
     else col.falhou('hsts-ausente', { evidencia: 'A resposta HTTPS não traz Strict-Transport-Security.' });
 
     await redirecionamento(ctx, propria, col);
@@ -102,10 +122,22 @@ export function lerCifras(xml: string): Record<string, string[]> | null {
   return r;
 }
 
-function lerCertificado({ ip, porta, ca, sinal }: Contexto, host: string): Promise<{ erro?: string; validoAte: Date }> {
+interface Certificado { erro?: string; validoAte: Date }
+
+/** Primeiro com as exigências normais, que também recusam certificados fracos; depois, aceitando TLS antigo. */
+async function lerCertificado(ctx: Contexto, host: string): Promise<Certificado> {
+  try {
+    return await conectar(ctx, host, { rejectUnauthorized: false });
+  } catch (e) {
+    if (ctx.sinal?.aborted) throw e;
+    return conectar(ctx, host, TLS_PERMISSIVO);
+  }
+}
+
+function conectar({ ip, porta, ca, sinal }: Contexto, host: string, op: tls.ConnectionOptions): Promise<Certificado> {
   return new Promise((resolve, reject) => {
     const s = tls.connect({
-      host: ip, port: porta, servername: host, rejectUnauthorized: false, ...(sinal && { signal: sinal }),
+      host: ip, port: porta, servername: host, ...op, ...(sinal && { signal: sinal }),
       ...(ca && { ca: [...tls.rootCertificates, ca] }),
     });
     const t = setTimeout(() => s.destroy(new Error('Tempo esgotado ao ler o certificado.')), 10_000);

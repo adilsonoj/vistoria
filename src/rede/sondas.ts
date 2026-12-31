@@ -1,6 +1,7 @@
 import net, { isIP, type Socket } from 'node:net';
 import tls from 'node:tls';
 import { emParalelo } from '../util.js';
+import { TLS_PERMISSIVO } from './tls.js';
 
 export type Protocolo = 'redis' | 'postgres' | 'mongodb' | 'mysql' | 'amqp' | 'memcached' | 'saudacao' | 'rdp';
 
@@ -52,7 +53,7 @@ export async function falaTls(op: OpcoesSonda): Promise<boolean> {
     const t = setTimeout(parar, tempo(op));
     op.sinal?.addEventListener('abort', parar, { once: true });
     s.on('error', parar).on('close', parar);
-    const c = tls.connect({ socket: s, rejectUnauthorized: false, ...(op.nomes[0] && { servername: op.nomes[0] }) });
+    const c = tls.connect({ socket: s, ...TLS_PERMISSIVO, ...(op.nomes[0] && { servername: op.nomes[0] }) });
     c.on('secureConnect', () => fim(true));
     // Alerta de TLS é resposta de quem fala TLS e recusou o nome; os demais erros, não.
     c.on('error', (e: NodeJS.ErrnoException) => fim(/ALERT/i.test(e.code ?? '')));
@@ -216,6 +217,6 @@ async function usar<T>(s: Socket, evento: 'connect' | 'secureConnect', op: Opcoe
 
 const comConexao = <T>(op: OpcoesSonda, f: (s: Socket) => Promise<T>) => usar(net.connect({ host: op.ip, port: op.porta }), 'connect', op, f);
 const comTls = <T>(op: OpcoesSonda, nome: string | undefined, f: (s: Socket) => Promise<T>) =>
-  usar(tls.connect({ host: op.ip, port: op.porta, rejectUnauthorized: false, ...(nome && { servername: nome }) }), 'secureConnect', op, f);
+  usar(tls.connect({ host: op.ip, port: op.porta, ...TLS_PERMISSIVO, ...(nome && { servername: nome }) }), 'secureConnect', op, f);
 const subirTls = <T>(s: Socket, nome: string | undefined, op: OpcoesSonda, f: (s: Socket) => Promise<T>) =>
-  usar(tls.connect({ socket: s, rejectUnauthorized: false, ...(nome && { servername: nome }) }), 'secureConnect', op, f);
+  usar(tls.connect({ socket: s, ...TLS_PERMISSIVO, ...(nome && { servername: nome }) }), 'secureConnect', op, f);

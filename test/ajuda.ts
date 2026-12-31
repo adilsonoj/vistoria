@@ -70,6 +70,9 @@ export function certificado(): { key: string; cert: string } {
   return par;
 }
 
+/** Servidor que só aceita uma versão antiga de TLS. */
+export const ANTIGO = (v: 'TLSv1' | 'TLSv1.1'): tls.TlsOptions => ({ minVersion: v, maxVersion: v, ciphers: 'DEFAULT:@SECLEVEL=0' });
+
 export async function servidorTls(ao: (s: TLSSocket) => void, op: tls.TlsOptions = {}): Promise<number> {
   const conexoes = new Set<TLSSocket>();
   const s = tls.createServer({ ...certificado(), ...op }, (c) => { conexoes.add(c); c.on('error', () => {}); ao(c); });

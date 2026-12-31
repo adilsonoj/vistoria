@@ -18,9 +18,9 @@
     "scan": "tsx src/cli.ts"
   },
   "dependencies": {
-    "cheerio": "^1.2.0",
     "commander": "^15.1.0",
     "ipaddr.js": "^2.5.0",
+    "parse5": "^8.1.1",
     "tldts": "^7.6.10"
   },
   "devDependencies": {

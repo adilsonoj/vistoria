@@ -18,7 +18,8 @@ export const api: Verificacao<Contexto> = {
   nome: 'API',
   regras: ['openapi-publico', 'graphql-introspeccao', 'cors-permissivo', 'stack-trace', 'limite-nao-observado', 'api-sem-autenticacao'],
   aplicavel: ({ perfil: { tipo, redirecionaPara } }) =>
-    tipo === 'api' || tipo === 'ambos' ? true : tipo === 'redireciona' ? `Redireciona para ${redirecionaPara}.` : 'Não foi identificada uma API neste endereço.',
+    // Um endereço não identificado pode ser uma API fechada: sem testar, ele pareceria aprovado.
+    tipo === 'redireciona' ? `Redireciona para ${redirecionaPara}.` : tipo === 'web' ? 'Não foi identificada uma API neste endereço.' : true,
 
   async executar(ctx, col) {
     const { perfil, http, base } = ctx;

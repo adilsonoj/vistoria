@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { load } from 'cheerio';
 import { ehHtml, lerJson } from '../classificar.js';
 import type { Coletor, Verificacao } from '../coletor.js';
 import type { Contexto } from '../contexto.js';
 import { dominioRaiz } from '../entrada.js';
 import { mensagemDe } from '../erros.js';
+import { lerHtml } from '../html.js';
 import { acharSegredos, mascararSegredo } from '../mascara.js';
 import { ErroBloqueio, type Resposta } from '../rede/http.js';
 import type { RegraId } from '../regras.js';
@@ -95,15 +95,18 @@ async function scripts({ http, base, perfil, dominio }: Contexto, col: Coletor):
     for (const r of regras) col.naoAplicavel(r, 'Não há página web neste endereço.');
     return;
   }
-  const $ = load(perfil.raiz.corpo);
+  const pagina = lerHtml(perfil.raiz.corpo);
   const urls = new Set<string>();
-  $('script[src], link[rel="modulepreload"][href], link[rel="preload"][as="script"][href]').each((_i, e) => {
+  for (const { nome, attrs } of pagina.tags) {
+    const precarga = nome === 'link' && (attrs.rel === 'modulepreload' || (attrs.rel === 'preload' && attrs.as === 'script'));
+    const endereco = nome === 'script' ? attrs.src : precarga ? attrs.href : undefined;
+    if (endereco === undefined) continue;
     try {
-      const u = new URL($(e).attr('src') ?? $(e).attr('href')!, perfil.raiz.url);
+      const u = new URL(endereco, perfil.raiz.url);
       if (/^https?:$/.test(u.protocol) && dominioRaiz(u.hostname) === dominio) urls.add(u.href);
     } catch { /* endereço inválido na página */ }
-  });
-  const textos: { url: string; texto: string }[] = [{ url: `${base}/`, texto: $('script:not([src])').text() }];
+  }
+  const textos: { url: string; texto: string }[] = [{ url: `${base}/`, texto: pagina.scripts }];
   let erro: string | undefined;
   let mapa = false;
   for (const url of [...urls].slice(0, MAX_SCRIPTS)) {

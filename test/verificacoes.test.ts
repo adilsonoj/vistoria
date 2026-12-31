@@ -62,6 +62,37 @@ describe('web', () => {
     expect(regras(c)).toEqual([]);
     expect(c.execucoes.every((e) => e.status === 'passou')).toBe(true);
   });
+  describe('headers presentes, mas fracos', () => {
+    const achados = async (headers: Record<string, string | string[]>, corpo = SPA) => (await rodar(web, paginas({ '/': { corpo, headers } }))).achados;
+    const csp = async (v: string) => (await achados({ 'content-security-policy': v })).some((a) => a.regra === 'csp-ausente');
+    it.each([
+      "default-src *", "default-src 'self' 'unsafe-inline'", "script-src https:", "script-src 'self' data:", "frame-ancestors 'none'",
+      "default-src 'self'; script-src *", "script-src 'nonce-abc' https:", "script-src 'self'; script-src-elem *", "SCRIPT-SRC 'UNSAFE-INLINE'",
+    ])('CSP que não restringe scripts é acusada: %s', async (v) => expect(await csp(v)).toBe(true));
+    it.each([
+      "default-src 'self'", "default-src 'none'", "script-src 'self' https://cdn.exemplo.com", "script-src 'nonce-abc' 'unsafe-inline'", "script-src 'sha256-abc=' 'unsafe-inline'",
+      "script-src 'strict-dynamic' 'nonce-abc' https: 'unsafe-inline'", "default-src *; script-src 'self'", "upgrade-insecure-requests, default-src 'self'",
+    ])('CSP que restringe scripts é aceita: %s', async (v) => expect(await csp(v)).toBe(false));
+    it('usa a CSP da página quando o header não restringe scripts', async () => {
+      const a = await achados({ 'content-security-policy': "frame-ancestors 'none'" }, `<meta http-equiv="content-security-policy" content="default-src 'self'">`);
+      expect(a.map((x) => x.regra)).not.toContain('csp-ausente');
+    });
+    it.each([
+      [{ 'content-security-policy': 'frame-ancestors *' }, true], [{ 'content-security-policy': 'frame-ancestors https:' }, true],
+      [{ 'content-security-policy': 'frame-ancestors *', 'x-frame-options': 'DENY' }, true], [{ 'x-frame-options': 'ALLOW-FROM https://a.com' }, true],
+      [{ 'content-security-policy': "frame-ancestors 'self' https://a.com" }, false], [{ 'x-frame-options': 'sameorigin' }, false],
+    ])('iframe: %j', async (h, acusa) => expect((await achados(h as Record<string, string>)).some((a) => a.regra === 'iframe-permitido')).toBe(acusa));
+    it.each([
+      ['sid=1; Secure; HttpOnly', 'baixo'], ['sid=1; Secure; HttpOnly; SameSite=None', 'baixo'], ['sid=1; Secure; SameSite=Lax', 'medio'],
+      ['sid=1; HttpOnly', 'medio'], ['sid=1; Secure; HttpOnly; SameSite=Strict', undefined],
+    ])('cookie: %s', async (c, gravidade) => expect((await achados({ 'set-cookie': c })).find((a) => a.regra === 'cookie-inseguro')?.gravidade).toBe(gravidade));
+  });
+  it.each([['web', web], ['vazamentos', vazamentos]] as const)('página com tags muito aninhadas não trava: %s', async (_n, v) => {
+    const ctx = await contexto(paginas({ '/': '<div>'.repeat(30_000) }));
+    const t = Date.now();
+    await executarVerificacao(v, ctx, ctx.alvo);
+    expect(Date.now() - t).toBeLessThan(1500);
+  });
   it('não se aplica a API', async () => {
     const c = await rodar(web, paginas({ '/': json({}) }));
     expect(c.execucoes.every((e) => e.status === 'nao_aplicavel')).toBe(true);
@@ -131,6 +162,15 @@ describe('api', () => {
     expect(c.achados.filter((a) => a.regra === 'api-sem-autenticacao').map((a) => a.local)).toEqual(['GET /usuarios']);
     expect(JSON.stringify(c.achados)).not.toContain('Fulana');
     for (const proibido of ['/logout', '/jobs/run', '/criar', '/busca', '/publico']) expect(chamados.join()).not.toContain(proibido);
+  });
+  it('testa também o endereço que não se identificou como web nem API', async () => {
+    const c = await rodar(api, (q, s) => {
+      s.writeHead(401, { 'content-type': 'text/plain', 'access-control-allow-origin': q.headers.origin ?? '', 'access-control-allow-credentials': 'true' }).end('Unauthorized');
+    });
+    expect(c.achados.find((a) => a.regra === 'cors-permissivo')).toMatchObject({ gravidade: 'alto' });
+  });
+  it('não se aplica a página web sem API', async () => {
+    expect((await rodar(api, spa)).execucoes.every((e) => e.status === 'nao_aplicavel')).toBe(true);
   });
   it('data em JSON não é stack trace', async () => {
     const c = await rodar(api, (_q, s) => { s.writeHead(404, { 'content-type': 'application/json' }).end('{"message":"Not found at /x","timestamp":"2026-12-29T18:57:38Z"}'); });

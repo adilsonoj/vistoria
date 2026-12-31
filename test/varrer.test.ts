@@ -4,7 +4,7 @@ import { lerEntrada } from '../src/entrada.js';
 import type { RodarNmap } from '../src/portas.js';
 import { varrer, type Opcoes } from '../src/varrer.js';
 import type { Dns } from '../src/rede/dns.js';
-import { dnsFalso, paginas, servidor, servidorTcp } from './ajuda.js';
+import { ANTIGO, dnsFalso, paginas, servidor, servidorTcp, servidorTls, type Rota } from './ajuda.js';
 
 const nmapCom = (portas: number[]): RodarNmap => async (a) => ({
   codigo: 0, erro: '', fim: 'normal',
@@ -31,6 +31,48 @@ describe('varrer', () => {
     expect(r.hosts).toMatchObject([{ host: H, tipo: 'web', nota: { letra: 'F' } }]);
     expect(r.achados.map((a) => a.regra)).toEqual(expect.arrayContaining(['servico-sem-autenticacao', 'env-exposto', 'http-sem-redirecionamento', 'spf-ausente']));
     expect(JSON.stringify(r)).not.toContain('super-secreta');
+  });
+
+  describe('endereço só com HTTP', () => {
+    const redirecionamento = async (rota: Rota) => {
+      const http = await servidor(rota);
+      const r = await rodar({ dns: local(), nmap: nmapCom([http]), lab: lab(http) });
+      return { achado: r.achados.find((a) => a.regra === 'http-sem-redirecionamento'), nota: r.hosts[0]!.nota };
+    };
+    it('página sem HTTPS é achado alto e limita a nota a C', async () => {
+      const { achado, nota } = await redirecionamento(paginas({ '/': '<html><body>oi</body></html>' }));
+      expect(achado).toMatchObject({ gravidade: 'alto', confianca: 'alta', titulo: 'Site sem HTTPS' });
+      expect(['A', 'B']).not.toContain(nota.letra);
+    });
+    it('pedido de login sem HTTPS também é alto', async () => {
+      expect((await redirecionamento((_q, s) => { s.writeHead(401).end('login'); })).achado).toMatchObject({ gravidade: 'alto' });
+    });
+    it('página de erro sem conteúdo continua média', async () => {
+      expect((await redirecionamento(paginas({}))).achado).toBeUndefined();
+      expect((await redirecionamento((_q, s) => { s.writeHead(404).end('<h1>Not Found</h1>'); })).achado).toMatchObject({ gravidade: 'medio' });
+    });
+    it('quem redireciona para HTTPS não é acusado', async () => {
+      expect((await redirecionamento((_q, s) => { s.writeHead(301, { location: `https://${H}/` }).end(); })).achado).toBeUndefined();
+    });
+    it('se a porta HTTPS está aberta e muda, a confiança é média', async () => {
+      const muda = await servidorTcp(() => {});
+      const http = await servidor(paginas({ '/': '<html></html>' }));
+      const r = await rodar({ dns: local(), nmap: nmapCom([http, muda]), lab: { ...lab(http, [http, muda]), portaHttps: muda } });
+      expect(r.achados.find((a) => a.regra === 'http-sem-redirecionamento')).toMatchObject({ gravidade: 'alto', confianca: 'media' });
+    });
+    it('porta HTTP extra de um site com HTTPS continua média', async () => {
+      const extra = await servidor(paginas({ '/': '<html></html>' }));
+      const https = await servidorTls((s) => s.once('data', () => s.end('HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n')));
+      const r = await rodar({ url: `http://${H}:${extra}`, dns: local(), nmap: nmapCom([extra, https]), lab: { ...lab(1, [extra, https]), portaHttps: https } });
+      expect(r.achados.filter((a) => a.regra === 'http-sem-redirecionamento')).toMatchObject([{ gravidade: 'medio', alvo: { porta: extra } }]);
+    });
+  });
+
+  it('servidor que só aceita TLS 1.0 é identificado e testado', async () => {
+    const https = await servidorTls((s) => s.once('data', () => s.end('HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 2\r\n\r\noi')), ANTIGO('TLSv1'));
+    const r = await rodar({ dns: local(), nmap: nmapCom([https]), lab: { ...lab(1, [https]), portaHttps: https } });
+    expect(r.hosts[0]!.tipo).toBe('web');
+    expect(r.execucoes.find((e) => e.regra === 'hsts-ausente')!.status).toBe('falhou');
   });
 
   it('borda, terceiro e privado nunca chegam ao nmap', async () => {

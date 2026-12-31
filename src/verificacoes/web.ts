@@ -1,6 +1,7 @@
-import { load } from 'cheerio';
 import type { Verificacao } from '../coletor.js';
 import type { Contexto } from '../contexto.js';
+import { iframeAberto, lerCsp, restringeScripts } from '../csp.js';
+import { lerHtml, type Tag } from '../html.js';
 
 const COOKIE_SESSAO = /sess|auth|token|jwt|sid\b|^sid|login|remember/i;
 /** Cookies que o JavaScript da página precisa ler por projeto. */
@@ -14,19 +15,35 @@ export const web: Verificacao<Contexto> = {
 
   async executar({ perfil, base, http, esquema }, col) {
     const h = perfil.raiz.headers;
-    const $ = load(perfil.raiz.corpo);
-    const csp = [h['content-security-policy']].flat().join(';') + ($('meta[http-equiv="Content-Security-Policy" i]').attr('content') ?? '');
+    const { tags } = lerHtml(perfil.raiz.corpo);
+    const metas = tags.filter((x) => x.nome === 'meta');
+    const cspHeader = lerCsp([h['content-security-policy'] ?? []].flat().join(','));
+    const csp = [...cspHeader, ...metas.filter((x) => x.attrs['http-equiv']?.toLowerCase() === 'content-security-policy').flatMap((x) => lerCsp(x.attrs.content ?? ''))];
 
-    if (csp.replace(/;/g, '').trim()) col.passou('csp-ausente');
-    else col.falhou('csp-ausente', { evidencia: 'A resposta não traz Content-Security-Policy.' });
+    if (csp.some(restringeScripts)) col.passou('csp-ausente');
+    else if (!csp.length) col.falhou('csp-ausente', { evidencia: 'A resposta não traz Content-Security-Policy.' });
+    else {
+      col.falhou('csp-ausente', {
+        titulo: 'Content-Security-Policy não restringe scripts', impacto: 'A política existe, mas um script injetado ainda roda.',
+        correcao: "Defina script-src sem 'unsafe-inline', * ou https:. Para scripts na própria página, use nonce ou hash.",
+        evidencia: csp.map((p) => [...p].map(([nome, fontes]) => [nome, ...fontes].join(' ')).join('; ')).join('\n'),
+      });
+    }
 
-    if (/frame-ancestors/i.test(String(h['content-security-policy'] ?? '')) || h['x-frame-options']) col.passou('iframe-permitido');
-    else col.falhou('iframe-permitido', { evidencia: 'Não há frame-ancestors na CSP nem X-Frame-Options.' });
+    // A CSP da página não vale para iframes, e a do header tem prioridade sobre o X-Frame-Options.
+    const iframes = cspHeader.map(iframeAberto).filter((x) => x !== undefined);
+    const xfo = String(h['x-frame-options'] ?? '');
+    if (iframes.length ? iframes.includes(false) : /^\s*(deny|sameorigin)\s*(,\s*\1\s*)*$/i.test(xfo)) col.passou('iframe-permitido');
+    else {
+      col.falhou('iframe-permitido', {
+        evidencia: iframes.length ? 'O frame-ancestors da CSP aceita qualquer site.' : xfo ? `Os navegadores ignoram este valor de X-Frame-Options: ${xfo}` : 'Não há frame-ancestors na CSP nem X-Frame-Options.',
+      });
+    }
 
     if (/nosniff/i.test(String(h['x-content-type-options'] ?? ''))) col.passou('nosniff-ausente');
     else col.falhou('nosniff-ausente', { evidencia: 'A resposta não traz X-Content-Type-Options: nosniff.' });
 
-    if (h['referrer-policy'] || $('meta[name="referrer" i]').length) col.passou('referrer-ausente');
+    if (h['referrer-policy'] || metas.some((x) => x.attrs.name?.toLowerCase() === 'referrer')) col.passou('referrer-ausente');
     else col.falhou('referrer-ausente', { evidencia: 'A resposta não traz Referrer-Policy.' });
 
     const versoes = (['server', 'x-powered-by', 'x-aspnet-version'] as const)
@@ -39,30 +56,41 @@ export const web: Verificacao<Contexto> = {
       const nome = c.split('=')[0]!.trim();
       if (!COOKIE_SESSAO.test(nome) || COOKIE_CSRF.test(nome)) continue;
       const faltam = [!/;\s*secure/i.test(c) && 'Secure', !/;\s*httponly/i.test(c) && 'HttpOnly'].filter(Boolean);
-      if (!faltam.length) continue;
+      const semSameSite = !/;\s*samesite\s*=\s*(lax|strict)/i.test(c);
+      if (!faltam.length && !semSameSite) continue;
       cookies++;
-      col.falhou('cookie-inseguro', { local: nome, evidencia: `O cookie ${nome} não usa ${faltam.join(' nem ')}.` });
+      col.falhou('cookie-inseguro', {
+        local: nome,
+        ...(!faltam.length && {
+          gravidade: 'baixo', titulo: 'Cookie de sessão enviado a partir de outros sites', impacto: 'Outro site pode fazer pedidos usando a sessão do usuário.',
+          correcao: 'Use SameSite=Lax ou Strict. Se o cookie precisa funcionar dentro de outros sites, mantenha None e proteja os formulários com token CSRF.',
+        }),
+        evidencia: `O cookie ${nome} não usa ${[...faltam, semSameSite && 'SameSite=Lax ou Strict'].filter(Boolean).join(' nem ')}.`,
+      });
     }
     if (!cookies) col.passou('cookie-inseguro');
 
     const inseguros = esquema === 'https'
-      ? $('script[src^="http://" i], iframe[src^="http://" i], link[rel="stylesheet"][href^="http://" i]').map((_i, e) => $(e).attr('src') ?? $(e).attr('href')).get()
+      ? tags.filter((x) => x.nome === 'script' || x.nome === 'iframe' || (x.nome === 'link' && x.attrs.rel === 'stylesheet'))
+        .map((x) => x.attrs[x.nome === 'link' ? 'href' : 'src'] ?? '').filter((u) => /^http:\/\//i.test(u))
       : [];
     if (inseguros.length) col.falhou('conteudo-misto', { evidencia: inseguros.slice(0, 5).join('\n') });
     else col.passou('conteudo-misto');
 
-    await listagem($, base, http, col);
+    await listagem(tags, base, http, col);
   },
 };
 
-async function listagem($: ReturnType<typeof load>, base: string, http: Contexto['http'], col: Parameters<typeof web.executar>[1]): Promise<void> {
+async function listagem(tags: Tag[], base: string, http: Contexto['http'], col: Parameters<typeof web.executar>[1]): Promise<void> {
   const pastas = new Set<string>();
-  $('[src], link[href]').each((_i, e) => {
+  for (const { nome, attrs } of tags) {
+    const endereco = attrs.src ?? (nome === 'link' ? attrs.href : undefined);
+    if (endereco === undefined) continue;
     try {
-      const u = new URL($(e).attr('src') ?? $(e).attr('href') ?? '', `${base}/`);
+      const u = new URL(endereco, `${base}/`);
       if (u.origin === new URL(base).origin && u.pathname.lastIndexOf('/') > 0) pastas.add(u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1));
     } catch { /* endereço inválido na página */ }
-  });
+  }
   let achou = false;
   for (const pasta of ['/', ...[...pastas].slice(0, 8)]) {
     const r = await http.pedir(base + pasta);

@@ -245,3 +245,11 @@ Bibliotecas de CLI, HTTP e DNS, nomes de arquivos, visual do HTML, lista de nome
 - `GET` com nome de ação (logout, run, export e similares) nunca é chamado.
 - A URL precisa ter um domínio; IP é recusado.
 - Ctrl+C sai com código 130.
+
+## Ajustes de 2026-12-31 (regras versão 2)
+
+- Site que entrega conteúdo ou pede login em HTTP, sem HTTPS na porta 443, é achado alto e limita a nota a C.
+- Endereço que não se identifica como web nem API recebe os testes de API. Antes, eles não se aplicavam, e uma API fechada podia tirar A sem ter sido testada.
+- CSP só é aceita se restringir scripts; `frame-ancestors` e `X-Frame-Options`, se restringirem iframes. HSTS com menos de 180 dias e cookie de sessão sem `SameSite=Lax` ou `Strict` são achados baixos.
+- Servidor que só aceita TLS 1.0 ou 1.1 é testado normalmente, em vez de aparecer como "não respondeu".
+- O HTML é lido sem montar a árvore de tags, que em uma página hostil travava o processo.

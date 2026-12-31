@@ -1,4 +1,4 @@
 export const VERSAO = '0.1.0';
 /** Aumente quando mudar regras, gravidades ou pesos, para não confundir com mudança no alvo. */
-export const VERSAO_REGRAS = 1;
+export const VERSAO_REGRAS = 2;
 export const VERSAO_ESQUEMA = 1;
