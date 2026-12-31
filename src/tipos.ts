@@ -38,6 +38,8 @@ export interface Achado {
   evidencia: string;
   /** Reservado para quando houver leitura de configuração. */
   causa?: string;
+  /** Risco que o usuário decidiu manter por um tempo. Não aciona o --fail-on. */
+  aceito?: { motivo: string; ate: string };
 }
 
 export interface NotaCategoria {

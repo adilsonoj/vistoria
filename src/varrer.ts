@@ -1,6 +1,7 @@
 import { setMaxListeners } from 'node:events';
 import { networkInterfaces } from 'node:os';
 import ipaddr from 'ipaddr.js';
+import { aplicarAceitos, type Aceite } from './aceitos.js';
 import { classificar } from './classificar.js';
 import { Coletor, executarVerificacao, type Verificacao } from './coletor.js';
 import type { Contexto } from './contexto.js';
@@ -63,6 +64,7 @@ export interface Opcoes {
   subfinder: (dominio: string) => Promise<string[] | null>;
   nmap: RodarNmap;
   nuclei?: boolean;
+  aceitos?: Aceite[];
   versoes?: Partial<Resultado['ferramenta']>;
   sinal?: AbortSignal;
   aoProgredir?: (texto: string) => void;
@@ -92,10 +94,11 @@ export async function varrer(entrada: Entrada, op: Opcoes): Promise<Resultado> {
       portas: [...new Set(h.ips.flatMap((i) => portasPorIp.get(i.ip) ?? []))].sort((a, b) => a - b),
       nota: calcularNotaHost(geral.execucoes.filter((e) => pertence(e.alvo, h)), geral.achados.filter((a) => pertence(a.alvo, h))),
     }));
+    const aceitos = aplicarAceitos(geral.achados, op.aceitos ?? []);
     return {
       esquema: VERSAO_ESQUEMA, ferramenta: { versao: VERSAO, regras: VERSAO_REGRAS, nmap: null, nuclei: null, templates: null, ...op.versoes },
-      entrada, inicio, fim: new Date().toISOString(), completo, rapido: op.rapido, avisos: [...new Set(avisos)], hosts,
-      execucoes: geral.execucoes, achados: geral.achados, nota: calcularNotaDominio(hosts),
+      entrada, inicio, fim: new Date().toISOString(), completo, rapido: op.rapido, avisos: [...new Set([...avisos, ...aceitos.avisos])], hosts,
+      execucoes: geral.execucoes, achados: aceitos.achados, nota: calcularNotaDominio(hosts),
     };
   };
 

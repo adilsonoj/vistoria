@@ -58,7 +58,7 @@ export class Coletor {
   }
 }
 
-const chaveAlvo = (a: Alvo) => [a.dominio ?? '', a.host ?? '', a.ip ?? '', a.porta ?? ''].join('|');
+export const chaveAlvo = (a: Alvo) => [a.dominio ?? '', a.host ?? '', a.ip ?? '', a.porta ?? ''].join('|');
 
 function idDe(regra: RegraId, alvo: Alvo, local = ''): string {
   return createHash('sha256').update(`${regra}|${chaveAlvo(alvo)}|${local}`).digest('hex').slice(0, 16);

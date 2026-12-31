@@ -253,3 +253,11 @@ Bibliotecas de CLI, HTTP e DNS, nomes de arquivos, visual do HTML, lista de nome
 - CSP só é aceita se restringir scripts; `frame-ancestors` e `X-Frame-Options`, se restringirem iframes. HSTS com menos de 180 dias e cookie de sessão sem `SameSite=Lax` ou `Strict` são achados baixos.
 - Servidor que só aceita TLS 1.0 ou 1.1 é testado normalmente, em vez de aparecer como "não respondeu".
 - O HTML é lido sem montar a árvore de tags, que em uma página hostil travava o processo.
+
+### Segunda parte (regras versão 3)
+
+- Os relatórios saem de `./relatorios` para `~/.local/share/scan-cli/relatorios`, com `--saida` para mudar. Na pasta atual, a lista de falhas podia ir parar no repositório de outro projeto.
+- `scan comparar`, antes previsto para a segunda fase. Achado que sumiu sem prova de correção aparece como "sem confirmação".
+- `scan aceitar`, `aceitos` e `revogar`: risco aceito exige motivo, vence em até um ano e continua contando na nota. Só deixa de acionar o `--fail-on`.
+- CORS é testado também em `/api`, na documentação, no GraphQL e em até 5 consultas documentadas. A versão do servidor é verificada também em APIs.
+- CI no GitHub Actions, com testes, laboratório e auditoria de dependências.

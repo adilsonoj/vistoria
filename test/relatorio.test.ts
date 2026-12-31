@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Coletor } from '../src/coletor.js';
@@ -47,6 +47,27 @@ describe('HTML', () => {
   });
 });
 
+describe('riscos aceitos', () => {
+  const com = (): Resultado => ({ ...r, achados: r.achados.map((a) => (a.regra === 'git-exposto' ? { ...a, titulo: 'Pasta .git', aceito: { motivo: 'Repositório <b>público</b>', ate: '2027-03-31' } } : a)) });
+  it('o HTML mostra em separado, com motivo e validade', () => {
+    const [corrigir, aceitos] = gerarHtml(com()).split('Riscos aceitos</h2>');
+    expect(corrigir).not.toContain('Pasta .git');
+    expect(aceitos).toContain('Pasta .git');
+    expect(aceitos).toContain('Repositório &lt;b&gt;público');
+    expect(aceitos).toContain('31/03/2027');
+  });
+  it('o terminal não lista para corrigir, mas informa a quantidade', () => {
+    const t = resumoTerminal(com(), false);
+    expect(t).not.toContain('Pasta .git');
+    expect(t).toMatch(/1 risco\(s\) aceito\(s\)/);
+  });
+  it('os relatórios mostram o id usado para aceitar', () => {
+    const { id } = r.achados.find((a) => a.regra === 'git-exposto')!;
+    expect(gerarHtml(r)).toContain(id);
+    expect(resumoTerminal(r, false)).toContain(id);
+  });
+});
+
 describe('achado por IP', () => {
   it('mostra quais hosts usam o IP', () => {
     const col = new Coletor({ ip: '8.8.4.4', porta: 6379 });
@@ -67,6 +88,10 @@ describe('terminal', () => {
 });
 
 describe('gravar', () => {
+  it('por padrão, usa uma pasta do usuário, e não a pasta atual', () => {
+    const { pasta } = criarGravador('a.com', new Date(r.inicio));
+    expect(pasta).toBe(join(homedir(), '.local', 'share', 'scan-cli', 'relatorios', 'a.com', '2026-12-29T12-00-00'));
+  });
   it('cria os dois arquivos só para o usuário e sobrescreve o parcial', () => {
     const base = mkdtempSync(join(tmpdir(), 'scan-rel-'));
     const g = criarGravador(r.entrada.host, new Date(r.inicio), base);
@@ -74,6 +99,7 @@ describe('gravar', () => {
     const { html, json } = g.gravar(r);
     for (const f of [html, json]) expect(statSync(f).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(json, 'utf8')).completo).toBe(true);
-    expect(html).toMatch(/relatorios\/a\.com\/2026-12-29/);
+    expect(html).toBe(join(base, 'a.com', '2026-12-29T12-00-00', 'relatorio.html'));
+    expect(statSync(join(base, 'a.com')).mode & 0o777).toBe(0o700);
   });
 });

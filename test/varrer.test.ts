@@ -143,6 +143,15 @@ describe('varrer', () => {
     expect(r.achados.map((a) => a.regra)).toEqual(expect.arrayContaining(['env-exposto', 'git-exposto']));
     expect(r.achados.filter((a) => a.regra === 'env-exposto')).toHaveLength(1);
   });
+  it('aplica os riscos aceitos no resultado', async () => {
+    const http = await servidor(paginas({ '/': '<html></html>' }));
+    const op = { dns: local(), nmap: nmapCom([http]), lab: lab(http) };
+    const { id } = (await rodar(op)).achados.find((a) => a.regra === 'spf-ausente')!;
+    const aceite = { id, regra: 'spf-ausente' as const, titulo: 'SPF', alvo: 'exemplo.com.br', gravidade: 'medio' as const, motivo: 'Não envia e-mail', em: '2026-01-01', ate: '2999-01-01' };
+    const r = await rodar({ ...op, aceitos: [aceite, { ...aceite, id: 'outro', ate: '2020-01-01' }] });
+    expect(r.achados.filter((a) => a.aceito).map((a) => a.regra)).toEqual(['spf-ausente']);
+    expect(r.avisos.join()).not.toMatch(/venceu/);
+  });
   it('grava parcial ao fim de cada host', async () => {
     const http = await servidor(paginas({ '/': '<html></html>' }));
     const parcial = vi.fn();

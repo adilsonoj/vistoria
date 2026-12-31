@@ -7,6 +7,6 @@ export const ORDEM: Gravidade[] = ['critico', 'alto', 'medio', 'baixo', 'info'];
 export function codigoSaida(r: Pick<Resultado, 'completo' | 'achados' | 'nota'>, failOn?: Gravidade): 0 | 1 | 4 {
   if (!failOn) return 0;
   const limite = ORDEM.indexOf(failOn);
-  if (r.achados.some((a) => a.confianca !== 'baixa' && ORDEM.indexOf(a.gravidade) <= limite)) return 1;
+  if (r.achados.some((a) => !a.aceito && a.confianca !== 'baixa' && ORDEM.indexOf(a.gravidade) <= limite)) return 1;
   return !r.completo || r.nota.inconclusiva || r.nota.hostsInconclusivos > 0 ? 4 : 0;
 }

@@ -1,15 +1,15 @@
 import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Verificacao } from '../coletor.js';
 import type { Contexto } from '../contexto.js';
+import { PASTA_DADOS } from '../pastas.js';
 import { rodar } from '../rede/processo.js';
 import type { RegraId } from '../regras.js';
 import type { Achado, Gravidade } from '../tipos.js';
 
 /** Versão fixa: trocar muda o que é detectado, então altere junto VERSAO_REGRAS. */
 export const VERSAO_TEMPLATES = 'v10.5.5';
-export const PASTA_TEMPLATES = join(homedir(), '.local', 'share', 'scan-cli', `nuclei-templates-${VERSAO_TEMPLATES}`);
+export const PASTA_TEMPLATES = join(PASTA_DADOS, `nuclei-templates-${VERSAO_TEMPLATES}`);
 const PASTAS = ['http/exposures', 'http/misconfiguration', 'http/exposed-panels', 'http/takeovers'];
 const GRAVIDADES: Record<string, Gravidade> = { critical: 'critico', high: 'alto', medium: 'medio', low: 'baixo', info: 'info' };
 

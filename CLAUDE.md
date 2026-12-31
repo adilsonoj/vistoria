@@ -19,7 +19,7 @@ pnpm typecheck                       # inclui os testes
 pnpm build                           # gera dist/, usado pelo comando `scan` instalado
 ```
 
-Não há linter. Não rode a varredura contra domínios reais para testar uma mudança: use os testes ou o laboratório. O primeiro uso contra um domínio real é do usuário.
+O CI (`.github/workflows/ci.yml`) roda os mesmos passos em Linux. Não há linter. Não rode a varredura contra domínios reais para testar uma mudança: use os testes ou o laboratório. O primeiro uso contra um domínio real é do usuário.
 
 ## Arquitetura
 
@@ -30,7 +30,7 @@ Não há linter. Não rode a varredura contra domínios reais para testar uma mu
 3. **Portas** (`portas.ts`): uma vez por IP, não por host. Porta aberta não prova serviço acessível, por isso `rede/sondas.ts` conversa com cada protocolo, sem credenciais, inclusive por TLS com o nome de cada host daquele IP (proxies como o Traefik escolhem o destino pelo SNI).
 4. **HTTP por host**: `classificar.ts` monta o `Perfil` (web, API, ambos, redireciona...) e cada `Verificacao` roda sobre ele. O Nuclei roda por último, para descartar o que as verificações próprias já acharam.
 5. **Outras portas HTTP**: uma vez por IP, com o `Alvo` sendo o IP e não o host.
-6. **Nota** (`nota.ts`) e **relatórios** (`relatorio/`): HTML, JSON e terminal, todos gerados do mesmo `Resultado`. Um relatório parcial é gravado ao fim de cada host.
+6. **Nota** (`nota.ts`) e **relatórios** (`relatorio/`): HTML, JSON e terminal, todos gerados do mesmo `Resultado`. Um relatório parcial é gravado ao fim de cada host, em `~/.local/share/scan-cli/relatorios`, nunca na pasta atual.
 
 ### Execução e achado são coisas separadas
 
@@ -39,6 +39,12 @@ Toda regra aplicada a um alvo gera uma `Execucao` (`passou`, `falhou`, `inconclu
 O princípio do projeto é que **teste que não terminou nunca aparece como aprovado**. `executarVerificacao` marca como inconclusiva toda regra declarada em `regras` que o módulo não registrou, e `varrer.ts` rebaixa `passou` para `inconclusivo` quando o servidor começa a bloquear a varredura. Só chame `col.passou()` quando o teste de fato concluiu.
 
 O `Alvo` define a quem o resultado pertence: `dominio` vale para todos os hosts, `ip` sem `host` vale para todos os hosts daquele IP. O `id` do achado é um hash de regra + alvo + `local`; não coloque nele nada que mude entre execuções.
+
+### Comparação e riscos aceitos
+
+`comparar.ts` cruza dois `Resultado` pelo `id` do achado. Um achado que sumiu só é "corrigido" se as execuções da varredura nova provarem isso; na dúvida, vai para `naoVerificados`. Regras que só registram falha (as de porta e as de painel com `servico-sem-autenticacao`) dependem de outra execução como prova: ao criar uma regra assim, trate-a em `semProva`.
+
+`aceitos.ts` marca o achado com `aceito` em `~/.config/scan/aceitos.json`. Isso afeta só o `--fail-on` e a apresentação, nunca a nota.
 
 ## Regras de segurança da ferramenta
 

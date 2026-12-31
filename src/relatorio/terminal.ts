@@ -18,15 +18,19 @@ export function resumoTerminal(r: Resultado, cor: boolean): string {
   }
   if (hosts.length > 20) linhas.push(`  e mais ${hosts.length - 20} host(s) no relatório`);
 
-  const grupos = agrupar(r.achados);
+  const ativos = r.achados.filter((a) => !a.aceito);
+  const grupos = agrupar(ativos);
   linhas.push('');
   for (const { modelo: a, itens } of grupos.filter((g) => ['critico', 'alto', 'medio'].includes(g.modelo.gravidade))) {
     linhas.push(`${pintar(CORES[a.gravidade], ROTULO[a.gravidade].toUpperCase().padEnd(8))} ${limpar(a.titulo)}${a.confianca === 'alta' ? '' : ` (confiança ${a.confianca === 'media' ? 'média' : 'baixa'})`}`);
     linhas.push(`         Onde: ${resumirLista([...new Set(itens.map((i) => nomeAlvoComHosts(i.alvo, r)))], 4)}`);
+    linhas.push(`         Id: ${resumirLista(itens.map((i) => i.id), 4)}`);
     linhas.push(`         Correção: ${limpar(a.correcao).replace(/\n/g, ' ')}`, '');
   }
-  const menores = r.achados.filter((a) => a.gravidade === 'baixo' || a.gravidade === 'info').length;
+  const menores = ativos.filter((a) => a.gravidade === 'baixo' || a.gravidade === 'info').length;
   if (menores) linhas.push(`${menores} achado(s) de gravidade baixa ou informativa estão no relatório.`);
+  const aceitos = r.achados.length - ativos.length;
+  if (aceitos) linhas.push(`${aceitos} risco(s) aceito(s) contam na nota, mas não acionam o --fail-on. Veja no relatório.`);
   if (!r.achados.length) linhas.push('Nenhum achado.');
 
   const faltou = naoTestados(r);

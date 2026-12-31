@@ -1,3 +1,4 @@
+import { dataBr } from '../aceitos.js';
 import { CATEGORIAS } from '../nota.js';
 import type { Categoria, NotaHost } from '../tipos.js';
 import type { HostResultado, Resultado } from '../varrer.js';
@@ -27,8 +28,10 @@ pre{margin:4px 0 12px;padding:10px 12px;background:var(--fundo);border-radius:6p
 @media print{body{background:#fff}.achado{break-inside:avoid}}`;
 
 export function gerarHtml(r: Resultado): string {
-  const grupos = agrupar(r.achados);
-  const conta = (g: string) => r.achados.filter((a) => a.gravidade === g).length;
+  const ativos = r.achados.filter((a) => !a.aceito);
+  const aceitos = r.achados.filter((a) => a.aceito);
+  const grupos = agrupar(ativos);
+  const conta = (g: string) => ativos.filter((a) => a.gravidade === g).length;
   const faltou = naoTestados(r);
   const data = new Date(r.inicio).toLocaleString('pt-BR', { dateStyle: 'long', timeStyle: 'short' });
   const f = r.ferramenta;
@@ -45,6 +48,7 @@ ${r.completo ? '' : '<div class="aviso"><p><strong>A varredura foi interrompida.
 <h2>Endereços</h2><div class="rolagem"><table><thead><tr><th>Endereço</th><th>Nota</th><th>Testado</th><th>Tipo</th><th>IP</th><th>Portas abertas</th>${CATEGORIAS.map((c) => `<th>${NOMES[c]}</th>`).join('')}</tr></thead><tbody>
 ${[...r.hosts].sort((a, b) => (a.nota.valor ?? 101) - (b.nota.valor ?? 101)).map(linhaHost).join('\n')}</tbody></table></div>
 <h2>O que corrigir</h2>${grupos.length ? grupos.map((g) => cartao(g, r)).join('\n') : '<p>Nenhum achado.</p>'}
+${aceitos.length ? `<h2>Riscos aceitos</h2><p>Continuam valendo para a nota, mas não acionam o --fail-on.</p><ul>${aceitos.map((a) => `<li><strong>${esc(a.titulo)}</strong> (${ROTULO[a.gravidade].toLowerCase()}) em ${esc(nomeAlvoComHosts(a.alvo, r))}. Motivo: ${esc(a.aceito!.motivo)}. Vale até ${esc(dataBr(a.aceito!.ate))}. <span class="suave">Id ${esc(a.id)}</span></li>`).join('')}</ul>` : ''}
 ${faltou.length ? `<h2>Não testado</h2><p>Estes testes não terminaram. Não significa que está tudo certo.</p><ul>${faltou.map((x) => `<li><strong>${esc(x.motivo)}</strong> ${esc(x.teste)}. <span class="suave">${esc(x.alvos.join(', '))}</span></li>`).join('')}</ul>` : ''}
 ${r.avisos.length ? `<h2>Avisos</h2><ul>${r.avisos.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
 <div class="aviso"><p>${AVISO_ALCANCE}</p><p>${AVISO_REDE}</p></div>
@@ -72,5 +76,5 @@ function cartao({ modelo: a, itens }: Grupo, r: Resultado): string {
   return `<article class="achado"><div class="g ${a.gravidade}">${ROTULO[a.gravidade]}${confianca}</div><h3>${esc(a.titulo)}</h3>
 <p>${esc(a.impacto)}</p><p><strong>Como corrigir:</strong> ${esc(a.correcao)}</p>
 <details${itens.length <= 3 ? ' open' : ''}><summary>${itens.length === 1 ? 'Onde foi encontrado' : `Onde foi encontrado (${itens.length})`}</summary>
-${itens.map((i) => `<p><strong>${esc(nomeAlvoComHosts(i.alvo, r))}</strong></p><pre>${esc(i.evidencia)}</pre>`).join('')}</details></article>`;
+${itens.map((i) => `<p><strong>${esc(nomeAlvoComHosts(i.alvo, r))}</strong> <span class="suave">Id ${esc(i.id)}</span></p><pre>${esc(i.evidencia)}</pre>`).join('')}</details></article>`;
 }
