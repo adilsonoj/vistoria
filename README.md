@@ -90,3 +90,7 @@ pnpm typecheck
 O GitHub Actions roda tudo isso e o `pnpm audit` em cada pull request.
 
 Para criar uma verificação: adicione a regra em `src/regras.ts` e um módulo em `src/verificacoes/` com a interface `Verificacao`. Use só o cliente HTTP recebido no contexto, que aplica escopo e limites.
+
+## Licença
+
+[MIT](LICENSE): pode usar, copiar, modificar e distribuir, mantendo o aviso de copyright.

@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Varredura de segurança externa e não invasiva a partir de uma URL",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.31.0",
   "bin": {
