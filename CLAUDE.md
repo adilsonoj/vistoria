@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-CLI de uso interno que recebe uma URL, faz uma varredura de segurança externa e não invasiva e gera uma nota de A a F. Código, nomes, mensagens, testes, commits e documentação são em português simples.
+CLI que recebe uma URL, faz uma varredura de segurança externa e não invasiva e gera uma nota de A a F. Código, nomes, mensagens, testes, commits e documentação são em português simples.
 
 ## Comandos
 

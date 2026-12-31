@@ -7,7 +7,7 @@ Marcação: **[pedido]** é decisão do usuário. **[proposta]** é escolha de q
 
 ## Intenção
 
-Uma CLI de uso interno que recebe somente uma URL e faz uma varredura externa completa. O objetivo é achar e corrigir falhas de configuração nos serviços do usuário e nos dos times de dev e infra.
+Uma CLI que recebe somente uma URL e faz uma varredura externa completa. O objetivo é achar e corrigir falhas de configuração nos serviços do usuário e nos dos times de dev e infra.
 
     scan https://api.exemplo.com.br
 
@@ -213,7 +213,7 @@ Resumo no terminal e, em `./relatorios/<host>/<data-hora>/`, `relatorio.html` e 
 
 ## Implementação
 
-- Projeto em `/Users/oliveira/workspace/scan`. TypeScript, Node, **pnpm** e Vitest.
+- TypeScript, Node, **pnpm** e Vitest.
 - `nmap` é obrigatório para portas e já está instalado. `nuclei` e `subfinder` são opcionais: sem eles, os testes correspondentes ficam `nao_executado` e o `scan doctor` mostra como instalar.
 - Funciona em macOS e Linux. A primeira versão é para a máquina do usuário; empacotar para CI e para os times fica para depois.
 - **Origem da varredura:** o resultado vale para a rede de onde ela roda. Se o IP do usuário estiver em uma allowlist ou VPN, um serviço restrito parecerá público. O relatório traz esse aviso e pede confirmação a partir de outra rede para achados de portas. O IP de origem não é consultado em serviço externo.
