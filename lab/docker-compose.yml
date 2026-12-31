@@ -16,12 +16,13 @@ services:
     environment: { POSTGRES_PASSWORD: senha-do-lab }
     ports: ["127.0.0.1:15432:5432"]
     healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"], interval: 1s, retries: 60 }
+  # Versão fixa: o MongoDB 8 ou mais novo tem falha conhecida no kernel Linux 6.19+ (SERVER-121912).
   mongo-aberto:
-    image: mongo:latest
+    image: mongo:7.0
     ports: ["127.0.0.1:17017:27017"]
     healthcheck: { test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand('ping').ok"], interval: 2s, timeout: 10s, retries: 40 }
   mongo-senha:
-    image: mongo:latest
+    image: mongo:7.0
     environment: { MONGO_INITDB_ROOT_USERNAME: lab, MONGO_INITDB_ROOT_PASSWORD: senha-do-lab }
     ports: ["127.0.0.1:17018:27017"]
     healthcheck: { test: ["CMD", "mongosh", "--quiet", "-u", "lab", "-p", "senha-do-lab", "--eval", "db.runCommand('ping').ok"], interval: 2s, timeout: 10s, retries: 40 }
