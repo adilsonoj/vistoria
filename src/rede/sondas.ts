@@ -60,7 +60,16 @@ export async function falaTls(op: OpcoesSonda): Promise<boolean> {
   });
 }
 
-export interface HttpDetectado { esquema: 'http' | 'https'; status: number }
+export interface HttpDetectado {
+  esquema: 'http' | 'https';
+  status: number;
+  /** A resposta é o aviso que o MongoDB dá, com status 200, a quem fala HTTP na porta do banco. */
+  avisoMongo?: true;
+}
+
+const AVISO_MONGO = 'access MongoDB over HTTP on the native driver port';
+/** O aviso vem em HTTP/1.0 e pode chegar depois do cabeçalho; nos outros casos, basta a linha de status. */
+const leuHttp = (b: Buffer) => b.length >= 13 && (!b.toString('latin1', 0, 12).startsWith('HTTP/1.0 200') || b.length >= 512 || b.includes(AVISO_MONGO));
 
 /**
  * Descobre se a porta fala HTTP. Testa com e sem TLS, porque proxies como o Traefik aceitam TLS em qualquer
@@ -69,16 +78,18 @@ export interface HttpDetectado { esquema: 'http' | 'https'; status: number }
 export async function detectarHttp(op: OpcoesSonda & { preferir?: 'http' | 'https' }): Promise<HttpDetectado | null> {
   const host = op.nomes[0] ?? op.ip;
   const pedido = `GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\nUser-Agent: scan-cli\r\n\r\n`;
-  const status = async (s: Socket) => Number(/^HTTP\/\d(?:\.\d)? (\d{3})/.exec((await trocar(s, pedido, (b) => b.length >= 13, op)).toString('latin1'))?.[1] ?? 0);
-  const comTlsStatus = (await comTls(op, isIP(host) ? undefined : host, status)) ?? 0;
-  const seguro: HttpDetectado | null = comTlsStatus ? { esquema: 'https', status: comTlsStatus } : null;
-  if (seguro && (op.preferir === 'https' || (op.preferir !== 'http' && comTlsStatus !== 404))) return seguro;
-  const semTls = (await comConexao(op, status)) ?? 0;
-  const puro: HttpDetectado | null = semTls ? { esquema: 'http', status: semTls } : null;
+  const ler = (esquema: HttpDetectado['esquema']) => async (s: Socket): Promise<HttpDetectado | null> => {
+    const b = await trocar(s, pedido, leuHttp, op);
+    const status = Number(/^HTTP\/\d(?:\.\d)? (\d{3})/.exec(b.toString('latin1', 0, 20))?.[1] ?? 0);
+    return status ? { esquema, status, ...(b.includes(AVISO_MONGO) && { avisoMongo: true as const }) } : null;
+  };
+  const seguro = await comTls(op, isIP(host) ? undefined : host, ler('https'));
+  if (seguro && (op.preferir === 'https' || (op.preferir !== 'http' && seguro.status !== 404))) return seguro;
+  const puro = await comConexao(op, ler('http'));
   if (!seguro || !puro) return seguro ?? puro;
   // 400 é a resposta comum de um servidor HTTPS a HTTP puro.
-  if (semTls === 400) return seguro;
-  return op.preferir === 'http' || semTls !== 404 ? puro : seguro;
+  if (puro.status === 400) return seguro;
+  return op.preferir === 'http' || puro.status !== 404 ? puro : seguro;
 }
 
 type Conversa = (s: Socket, op: OpcoesSonda, nome?: string) => Promise<ResultadoSonda>;

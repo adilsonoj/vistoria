@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Coletor } from '../src/coletor.js';
+import { mensagemMongo } from '../src/rede/sondas.js';
 import { lerNmap, varrerPortas, verificarServicos, type RodarNmap } from '../src/portas.js';
 import { paginas, servidor, servidorTcp } from './ajuda.js';
 
@@ -70,6 +71,35 @@ describe('verificarServicos', () => {
     const { col, http } = await rodar([porta]);
     expect(http).toHaveLength(1);
     expect(col.achados).toMatchObject([{ regra: 'servico-sem-autenticacao' }]);
+  });
+  // O mongod responde 200 a um pedido HTTP feito na porta do banco.
+  const AVISO_MONGO = 'It looks like you are trying to access MongoDB over HTTP on the native driver port.\r\n';
+  const CABECALHO_MONGO = `HTTP/1.0 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ${AVISO_MONGO.length}\r\n\r\n`;
+  const mongo = (lista: Buffer, partes: string[]) => servidorTcp((s) => {
+    let comandos = 0;
+    s.on('data', (d: Buffer) => {
+      if (String(d).startsWith('GET ')) {
+        s.write(partes[0]!);
+        setTimeout(() => s.end(partes[1] ?? ''), 30);
+      } else if (d.length > 16 && d.readUInt32LE(12) === 2013) s.write(comandos++ ? lista : mensagemMongo({ ok: 1, isWritablePrimary: true }));
+      else s.destroy();
+    });
+  });
+  it.each([
+    ['sem senha', mensagemMongo({ ok: 1, databases: 'x' }), 'servico-sem-autenticacao', [CABECALHO_MONGO + AVISO_MONGO]],
+    ['com senha', mensagemMongo({ ok: 0, codeName: 'Unauthorized' }), 'banco-exposto', [CABECALHO_MONGO + AVISO_MONGO]],
+    ['com o aviso em outro pacote', mensagemMongo({ ok: 1, databases: 'x' }), 'servico-sem-autenticacao', [CABECALHO_MONGO, AVISO_MONGO]],
+  ])('MongoDB que responde 200 em HTTP não é confundido com site: %s', async (_, lista, regra, partes) => {
+    const porta = await mongo(lista, partes);
+    const { col, http } = await rodar([porta]);
+    expect(http).toEqual([]);
+    expect(col.achados).toMatchObject([{ regra, alvo: { ip: '127.0.0.1', porta } }]);
+  });
+  it('site que só cita o aviso do MongoDB continua sendo tratado como site', async () => {
+    const porta = await servidorTcp((s) => s.once('data', (d) => s.end(String(d).startsWith('GET ') ? CABECALHO_MONGO + AVISO_MONGO : '')));
+    const { col, http } = await rodar([porta]);
+    expect(http).toEqual([{ porta, esquema: 'http' }]);
+    expect(col.achados).toEqual([]);
   });
   it('sem serviço exposto, registra que passou', async () => {
     const { col } = await rodar([]);

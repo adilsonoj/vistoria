@@ -106,16 +106,19 @@ export async function verificarServicos(
     const op = { ...p, porta };
     const alvo = { ip: p.ip, porta };
     const conhecido = SENSIVEIS[porta];
+    let talvezMongo: PortaHttp | undefined;
     if (!conhecido || conhecido === 'http') {
       const r = await detectarHttp({ ...op, ...(porta === 443 && { preferir: 'https' as const }), ...(porta === 80 && { preferir: 'http' as const }) });
-      if (r) http.push({ porta, esquema: r.esquema });
+      // O aviso é só uma pista: se a sonda não confirmar o banco, a porta volta a ser tratada como HTTP.
+      if (r?.avisoMongo && !conhecido) talvezMongo = { porta, esquema: r.esquema };
+      else if (r) http.push({ porta, esquema: r.esquema });
       // Um 404 pode ser só o proxy respondendo por uma porta que também publica um banco.
-      if (r && (conhecido || r.status !== 404 || PORTAS_WEB.includes(porta))) return;
+      if (r && !talvezMongo && (conhecido || r.status !== 404 || PORTAS_WEB.includes(porta))) return;
     }
     if (porta === 22 || porta === 25 || porta === 465 || porta === 587 || porta === 53) return;
-    if (!conhecido && ++desconhecidas > MAX_DESCONHECIDAS) { ignoradas++; return; }
+    if (!conhecido && !talvezMongo && ++desconhecidas > MAX_DESCONHECIDAS) { ignoradas++; return; }
 
-    const testar = !conhecido ? TODOS : conhecido === 'http' || conhecido === 'aberta' ? [] : [conhecido];
+    const testar = talvezMongo ? ['mongodb' as const] : !conhecido ? TODOS : conhecido === 'http' || conhecido === 'aberta' ? [] : [conhecido];
     let achou = false;
     for (const protocolo of testar) {
       const respostas = await sondar(protocolo, conhecido ? op : { ...op, tempoMs: p.tempoMs ?? 2000 });
@@ -131,6 +134,7 @@ export async function verificarServicos(
       expostos++;
       break;
     }
+    if (!achou && talvezMongo) http.push(talvezMongo);
     if (!achou && conhecido) col.falhou('porta-sensivel-aberta', { alvo, evidencia: `A porta ${porta} aceitou a conexão, mas o serviço não respondeu.` });
   });
   if (ignoradas) col.inconclusivo('banco-exposto', `${ignoradas} porta(s) aberta(s) não foram identificadas.`);
