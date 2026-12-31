@@ -169,8 +169,50 @@ describe('api', () => {
     });
     expect(c.achados.find((a) => a.regra === 'cors-permissivo')).toMatchObject({ gravidade: 'alto' });
   });
+  it('acusa a versão do servidor, inclusive a que só aparece nos erros', async () => {
+    const c = await rodar(api, (q, s) => { s.writeHead(q.url === '/' ? 200 : 404, { 'content-type': 'application/json', ...(q.url !== '/' && { 'x-powered-by': 'PHP/8.1.2' }) }).end('{}'); });
+    expect(c.achados.find((a) => a.regra === 'versao-exposta-api')).toMatchObject({ categoria: 'api', gravidade: 'baixo', evidencia: 'x-powered-by: PHP/8.1.2' });
+  });
+  it('em endereço web com API, a versão é acusada uma vez só, pela verificação web', async () => {
+    const rota = paginas({ '/': { corpo: SPA, headers: { server: 'nginx/1.18.0' } }, '/openapi.json': json({ openapi: '3.0.0', paths: {} }) });
+    expect((await rodar(api, rota)).execucoes.find((e) => e.regra === 'versao-exposta-api')!.status).toBe('nao_aplicavel');
+    expect(regras(await rodar(web, rota))).toContain('versao-exposta');
+  });
+  describe('CORS fora da raiz', () => {
+    const comCors = (caminhos: string[], credenciais: boolean): Rota => (q, s) => {
+      const abre = caminhos.includes(q.url!) && q.headers.origin;
+      s.writeHead(q.url === '/openapi.json' ? 200 : 404, { 'content-type': 'application/json', ...(abre && { 'access-control-allow-origin': q.headers.origin, ...(credenciais && { 'access-control-allow-credentials': 'true' }) }) })
+        .end(q.url === '/openapi.json' ? JSON.stringify(doc) : '{}');
+    };
+    const cors = async (rota: Rota) => (await rodar(api, rota)).achados.filter((a) => a.regra === 'cors-permissivo');
+    it.each(['/api', '/usuarios', '/openapi.json'])('acha em %s', async (caminho) => {
+      const a = await cors(comCors([caminho], true));
+      expect(a).toMatchObject([{ gravidade: 'alto' }]);
+      expect(a[0]!.evidencia).toContain(caminho);
+    });
+    it('vários caminhos viram um achado só, com a pior gravidade', async () => {
+      const a = await cors((q, s) => (q.url === '/privado' ? comCors(['/privado'], true) : comCors(['/api', '/usuarios'], false))(q, s));
+      expect(a).toMatchObject([{ gravidade: 'alto' }]);
+      expect(a[0]!.evidencia).toContain('/privado');
+      expect(a[0]!.evidencia).not.toContain('/usuarios');
+    });
+    it('falha em um dos caminhos deixa o teste inconclusivo', async () => {
+      const c = await rodar(api, (q, s) => { if (q.url === '/api') { q.socket.destroy(); return; } comCors([], false)(q, s); });
+      expect(c.execucoes.find((e) => e.regra === 'cors-permissivo')!.status).toBe('inconclusivo');
+      expect(c.execucoes.find((e) => e.regra === 'stack-trace')!.status).toBe('passou');
+    });
+  });
   it('não se aplica a página web sem API', async () => {
     expect((await rodar(api, spa)).execucoes.every((e) => e.status === 'nao_aplicavel')).toBe(true);
+  });
+  it.each([
+    ['parâmetros inválidos', { '/x': { get: { parameters: {} } } }],
+    ['caminho que mudaria o host', { '@outro.com/x': { get: {} } }],
+  ])('documentação hostil não atrapalha os outros testes: %s', async (_n, paths) => {
+    const c = await rodar(api, paginas({ '/': json({}), '/openapi.json': json({ ...doc, paths }) }));
+    const status = Object.fromEntries(c.execucoes.map((e) => [e.regra, e.status]));
+    expect(status).toMatchObject({ 'cors-permissivo': 'passou', 'stack-trace': 'passou' });
+    expect(status['api-sem-autenticacao']).not.toBe('passou');
   });
   it('data em JSON não é stack trace', async () => {
     const c = await rodar(api, (_q, s) => { s.writeHead(404, { 'content-type': 'application/json' }).end('{"message":"Not found at /x","timestamp":"2026-12-29T18:57:38Z"}'); });

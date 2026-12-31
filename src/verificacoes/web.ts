@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import type { Verificacao } from '../coletor.js';
 import type { Contexto } from '../contexto.js';
 import { iframeAberto, lerCsp, restringeScripts } from '../csp.js';
@@ -6,6 +7,11 @@ import { lerHtml, type Tag } from '../html.js';
 const COOKIE_SESSAO = /sess|auth|token|jwt|sid\b|^sid|login|remember/i;
 /** Cookies que o JavaScript da página precisa ler por projeto. */
 const COOKIE_CSRF = /csrf|xsrf/i;
+
+/** Headers que mostram a versão do servidor ou do framework. */
+export function versoesEm(h: IncomingHttpHeaders): string[] {
+  return ['server', 'x-powered-by', 'x-aspnet-version'].map((n) => [n, String(h[n] ?? '')] as const).filter(([, v]) => /\d+\.\d+/.test(v)).map(([n, v]) => `${n}: ${v}`);
+}
 
 export const web: Verificacao<Contexto> = {
   nome: 'Web',
@@ -46,8 +52,7 @@ export const web: Verificacao<Contexto> = {
     if (h['referrer-policy'] || metas.some((x) => x.attrs.name?.toLowerCase() === 'referrer')) col.passou('referrer-ausente');
     else col.falhou('referrer-ausente', { evidencia: 'A resposta não traz Referrer-Policy.' });
 
-    const versoes = (['server', 'x-powered-by', 'x-aspnet-version'] as const)
-      .map((n) => [n, String(h[n] ?? '')] as const).filter(([, v]) => /\d+\.\d+/.test(v)).map(([n, v]) => `${n}: ${v}`);
+    const versoes = versoesEm(h);
     if (versoes.length) col.falhou('versao-exposta', { evidencia: versoes.join('\n') });
     else col.passou('versao-exposta');
 
